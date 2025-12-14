@@ -1,3 +1,5 @@
+mod config;
+
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
