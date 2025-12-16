@@ -1,0 +1,7 @@
+[dependencies.dep1]
+source = { path = "/tmp/test_source.txt" }
+target = { path = "/tmp/test_dest.txt" }
+
+[dependencies.dep2]
+source = { path = "/tmp/test_source.txt", range = ["/abc/", 100] }
+target = { path = "/tmp/test_dest.txt", position = "/INJECT_HERE/" }
