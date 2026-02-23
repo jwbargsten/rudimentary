@@ -3,12 +3,12 @@ use serde::__private228::de::Content::I32;
 use serde::de::{Error, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use std::collections::BTreeMap;
-use std::{fmt, fs};
 use std::io::Empty;
 use std::num::IntErrorKind::PosOverflow;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::{fmt, fs};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -51,10 +51,14 @@ pub struct Source {
 fn default_range() -> (Position, Position) {
     (Position::Start, Position::End)
 }
+fn default_pos() -> Position {
+    Position::Start
+}
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Target {
     pub path: String,
+    #[serde(default = "default_pos")]
     pub position: Position,
 }
 
@@ -84,6 +88,16 @@ impl<'de> Visitor<'de> for PositionVisitor {
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str("a line number")
     }
+    fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
+    where
+        E: Error,
+    {
+        v.try_into()
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .map(|r| AbsLineNo(r))
+            .ok_or_else(|| de::Error::custom(format!("invalid line number: {}", v)))
+    }
 
     fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
     where
@@ -96,12 +110,19 @@ impl<'de> Visitor<'de> for PositionVisitor {
                 let pattern = &v[1..v.len() - 1];
                 Ok(Pattern(pattern.to_string()))
             }
-
+            v if v.starts_with("+") => {
+                let lines = &v[1..v.len()];
+                usize::from_str(lines)
+                    .ok()
+                    .and_then(NonZeroUsize::new)
+                    .map(|z| AbsLineNo(z))
+                    .ok_or_else(|| de::Error::custom(format!("invalid relative line number: {}", v)))
+            }
             v => usize::from_str(v)
                 .ok()
                 .and_then(NonZeroUsize::new)
                 .map(|r| AbsLineNo(r))
-                .ok_or_else(|| de::Error::custom(format!("invalid line number: {}", v)))
+                .ok_or_else(|| de::Error::custom(format!("invalid line number: {}", v))),
         }
     }
 }
@@ -157,10 +178,13 @@ mod tests {
         let dep = &config.dependencies["dep2"];
 
         assert_eq!(dep.source.path, "/tmp/source.txt");
-        assert!(matches!(
+        assert_eq!(
             dep.source.range,
-            (Position::Pattern(ref p), Position::RelLineNo(100)) if p == "/abc/"
-        ));
+            (
+                Position::Pattern("abc".to_string()),
+                Position::AbsLineNo(NonZeroUsize::new(100).unwrap())
+            )
+        );
     }
 
     #[test]
