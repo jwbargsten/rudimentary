@@ -1,4 +1,5 @@
 [[dependency]]
+# wie remote "name" bei git
 name = "valacc"
 checksum = "abc"
 source = "path+file://...?begin_regex=...&end_regex=..

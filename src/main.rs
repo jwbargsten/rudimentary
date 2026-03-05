@@ -1,5 +1,6 @@
     mod config;
     mod sha256;
+    mod lockfile;
 
     use clap::Parser;
 use serde::{Deserialize, Serialize};
