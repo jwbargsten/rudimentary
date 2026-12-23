@@ -82,6 +82,7 @@ version. The file describes only what came from upstream. For local changes, use
 
 - In a conflict, a dependency has two tables, one per commit. The older one has the version your file builds on under `files`, the newer one
   has the version that waits for `rudy resolve` under `incoming`.
+- `executable = true` marks files that are executable upstream.
 - `empty` lists the entries of `rudy.toml` that have nothing left upstream.
 
 ### Parts of files
@@ -126,6 +127,9 @@ A source file that changes outside the range counts as unchanged.
 | changed | changed | conflict: the file stays, the new version goes to `.rudy/incoming/` (`.rudy/blocks/<name>/incoming/` for a block) |
 | deleted | any | keep deleted, report it |
 
+When upstream makes a file executable, or no longer executable, `update` does the same here, also for a modified file. That is never a conflict,
+and your own `chmod` does not count as a local change.
+
 A file that already equals the new upstream version is simply recorded.
 
 | Option | Effect |
@@ -147,7 +151,7 @@ name = "ui"
 on_conflict = "keep"
 ```
 
-A dependency that cannot be fetched is skipped and the others are updated, for example when the server is down or a branch is gone.
+A dependency that cannot be fetched is skipped and the others are updated, for example when the server is down, answers with a login page, or a branch is gone.
 
 When a file or directory no longer exists upstream, `update` deletes its files here too. Files with local changes stay, but are no longer
 tracked. `--keep` deletes nothing, `--reset` deletes modified files as well. `rudy.toml` stays as it is: an entry with nothing left upstream is

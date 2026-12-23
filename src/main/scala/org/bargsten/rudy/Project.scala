@@ -148,7 +148,8 @@ final class Project(root: os.Path, upstream: Upstream) {
             case UpdateAction.Conflict  => Some(Report.of(current, s"outdated and modified, $versions"))
             case UpdateAction.KeepDeleted if step.latest.base.hash != current.base.hash =>
               Some(Report.of(current, s"outdated and deleted, $versions"))
-            case _ => None
+            case _ =>
+              Option.when(changesMode(current, step.latest.base))(Report.of(current, s"outdated, ${describeMode(step.latest.base)}"))
           }
       }
     }
@@ -215,7 +216,13 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def updateFile(step: Step, mode: UpdateMode): (LockedFile, Report) = {
     val latest = step.latest
     val action = decide(step, mode)
+    val changedMode = step.current.exists(changesMode(_, latest.base))
     val (file, outcome) = (action, step.current) match {
+      case (UpdateAction.Nothing | UpdateAction.KeepLocal, Some(current)) if changedMode && mode == UpdateMode.Keep =>
+        (current.copy(name = latest.name), "kept, upstream changed")
+      case (UpdateAction.Nothing, _) if changedMode => (adoptBase(latest, step.remote), s"updated, ${describeMode(latest.base)}")
+      case (UpdateAction.KeepLocal, Some(current)) if changedMode && latest.base.hash == current.base.hash =>
+        (adoptBase(latest, step.remote), s"modified, ${describeMode(latest.base)}")
       case (UpdateAction.Overwrite, _)                            => (writeUpstream(latest, step.remote), "updated")
       case (UpdateAction.OverwriteConflict, _)                    => (writeUpstream(latest, step.remote), Overwritten)
       case (UpdateAction.Nothing, _)                              => (adoptBase(latest, step.remote), "clean")
@@ -226,11 +233,22 @@ final class Project(root: os.Path, upstream: Upstream) {
         (adoptBase(latest, step.remote), "modified, no upstream change")
       case (UpdateAction.KeepLocal, Some(current)) => (current.copy(name = latest.name), "kept, upstream changed")
       case (UpdateAction.Conflict, Some(current))  =>
-        writeFile(findCached("incoming", latest), step.remote)
+        writeCached("incoming", latest, step.remote)
         (current.copy(name = latest.name, incoming = Some(latest.base)), "conflict")
     }
+    if (changedMode && file.base == latest.base) writeMode(latest)
     (file, Report.of(latest, outcome).copy(problem = action == UpdateAction.Conflict || action == UpdateAction.OverwriteConflict))
   }
+
+  /** Whether upstream changed the executable bit, and the file here does not have the new one yet. The user's own bit stays otherwise. */
+  private def changesMode(current: LockedFile, latest: LockedVersion): Boolean = {
+    val path = root / current.path
+    !current.isBlock && current.base.executable != latest.executable && os.isFile(path) && path.toIO.canExecute != latest.executable
+  }
+
+  private def writeMode(file: LockedFile): Unit = (root / file.path).toIO.setExecutable(file.base.executable, false)
+
+  private def describeMode(version: LockedVersion): String = if (version.executable) "now executable" else "no longer executable"
 
   def readStatus(): ProjectStatus = {
     val lockfile = loadLockfile()
@@ -285,6 +303,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     restoreCache(conflicts.flatMap(f => f.incoming.map(("incoming", f, _))))
     conflicts.foreach(f => os.move.over(findCached("incoming", f), findCached("base", f), createFolders = true))
     val resolved = conflicts.map(f => f.copy(base = f.latest, incoming = None))
+    conflicts.zip(resolved).foreach((old, file) => if (changesMode(old, file.base)) writeMode(file))
     val lockfile = loadLockfile()
     saveLockfile(lockfile.copy(files = lockfile.files.filterNot(conflicts.contains) ++ resolved))
     resolved.map(f => Report.of(f, s"resolved, ${findState(f).label}"))
@@ -370,7 +389,13 @@ final class Project(root: os.Path, upstream: Upstream) {
       val remote = mapping.snippet.extract(whole)
       if (mapping.snippet.isBlock) Block.verifyContent(Snippet.decode(remote.content, whole.path), dependency.name, dest)
       val origin = Origin(dependency.source, dependency.version, snapshot.commit, now)
-      val version = LockedVersion(origin, ProjectPath.parse(whole.path).toTry.get, remote.hash, mapping.snippet)
+      val version = LockedVersion(
+        origin,
+        ProjectPath.parse(whole.path).toTry.get,
+        remote.hash,
+        mapping.snippet,
+        remote.executable && !mapping.snippet.isBlock
+      )
       val file = LockedFile(dependency.name, dest, version, None)
       val current = lockfile.files.find(_.target == file.target)
       val latest = file.copy(base = version.copy(origin = keepFetchTime(origin, dependency.name, Some(remote.hash), lockfile)))
@@ -454,7 +479,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** Makes a version the base of the file on disk, and drops an incoming one. */
   private def adoptBase(file: LockedFile, remote: RemoteFile): LockedFile = {
-    writeFile(findCached("base", file), remote)
+    writeCached("base", file, remote)
     os.remove(findCached("incoming", file), checkExists = false)
     file
   }
@@ -498,6 +523,13 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def findCached(kind: String, file: LockedFile): os.Path =
     if (file.isBlock) cache / "blocks" / file.name / kind / file.path else cache / kind / file.path
 
+  /** As a new file, because an old one would keep its executable bit. */
+  private def writeCached(kind: String, file: LockedFile, remote: RemoteFile): Unit = {
+    val path = findCached(kind, file)
+    if (os.isFile(path)) os.remove(path)
+    writeFile(path, remote)
+  }
+
   private def writeFile(path: os.Path, remote: RemoteFile): Unit = {
     // Empty directories are left over from deleted files.
     if (os.isDir(path) && os.walk(path).forall(os.isDir(_))) os.remove.all(path)
@@ -516,9 +548,9 @@ final class Project(root: os.Path, upstream: Upstream) {
         .map(v.snippet.extract)
         .filter(_.hash == v.hash)
         .getOrElse(throw UpstreamError(s"${f.path}: ${v.origin.source} no longer serves the locked $kind version: run 'rudy update'"))
-      (findCached(kind, f), remote)
+      (kind, f, remote)
     }
-    found.foreach(writeFile)
+    found.foreach(writeCached)
   }
 
   private def clearCache(file: LockedFile): Unit =

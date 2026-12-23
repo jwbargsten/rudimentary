@@ -3,10 +3,12 @@ package org.bargsten.rudy
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
 
+import scala.util.control.NonFatal
+
 import sttp.client4.*
 import sttp.model.{StatusCode, Uri}
 
-import error.{NotFoundError, UpstreamError}
+import error.{DomainError, NotFoundError, UpstreamError}
 
 /** Files of a source at one moment. Paths are relative to the source's root. `isFile` marks a source that is itself one file. */
 final case class Snapshot(commit: Option[String], files: List[RemoteFile], isFile: Boolean)
@@ -43,8 +45,16 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
         throw UpstreamError(s"$repo: request refused, probably by the rate limit ($tokenName raises it)")
       case (status, _) => throw UpstreamError(s"$repo: the server answered $status")
     }
-    ujson.read(body)(field).str
+    readAnswer(url, "a commit")(ujson.read(body)(field).str)
   }
+
+  /** A proxy or login page may answer with success too. */
+  private def readAnswer[A](url: Uri, expected: String)(read: => A): A =
+    try read
+    catch {
+      case e: DomainError => throw e
+      case NonFatal(_)    => throw UpstreamError(s"$url: the server did not answer with $expected")
+    }
 
   /** Only commits can be asked for by version: for other sources, callers compare the hash with what they expect. */
   def download(source: Source, resolved: Option[String], selection: Selection): Snapshot = source match {
@@ -82,8 +92,9 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
 
   /** GitHub and GitLab put everything below one directory named after the repository and the commit. */
   private def downloadTarball(url: Uri, sha: String, token: Option[String], selection: Selection): Snapshot = {
-    val archive = GZIPInputStream(ByteArrayInputStream(requireOk(url, token))).readAllBytes()
-    val files = Tar.extract(archive).map(f => f.copy(path = f.path.dropWhile(_ != '/').drop(1))).filter(f => selection.includes(f.path))
+    val body = requireOk(url, token)
+    val archived = readAnswer(url, "an archive")(Tar.extract(GZIPInputStream(ByteArrayInputStream(body)).readAllBytes()))
+    val files = archived.map(f => f.copy(path = f.path.dropWhile(_ != '/').drop(1))).filter(f => selection.includes(f.path))
     Snapshot(Some(sha), files, isFile = false)
   }
 

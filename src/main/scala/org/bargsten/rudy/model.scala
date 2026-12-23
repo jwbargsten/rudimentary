@@ -174,8 +174,10 @@ object ProjectPath {
 /** Where a version came from. `resolved` is the commit. Sources without commits have none: the hash of each file is the version. */
 final case class Origin(source: Source, version: Version, resolved: Option[String], fetchedAt: Instant)
 
-/** All it takes to fetch the same content again. The hash is that of the text after `range` and `indent`. */
-final case class LockedVersion(origin: Origin, upstream: os.SubPath, hash: String, snippet: Snippet) {
+/** All it takes to fetch the same content again. The hash is that of the text after `range` and `indent`. Blocks are never `executable`:
+  * the bit belongs to the whole file.
+  */
+final case class LockedVersion(origin: Origin, upstream: os.SubPath, hash: String, snippet: Snippet, executable: Boolean = false) {
 
   /** The commit or content hash, for messages. */
   def label: String = origin.resolved.getOrElse(hash).stripPrefix("sha256:").take(8)

@@ -5,6 +5,7 @@ import sttp.model.StatusCode
 
 /** Serves GitHub refs, tarballs made by the system's tar, and plain URLs. */
 final class FakeUpstream(root: os.Path) {
+  var isExecutable: String => Boolean = _.endsWith(".sh")
   private var responses = Map.empty[String, Array[Byte]]
 
   val upstream: Upstream = Upstream(
@@ -36,7 +37,7 @@ final class FakeUpstream(root: os.Path) {
   private def pack(files: Seq[(String, String)]): Array[Byte] = {
     val dir = os.temp.dir()
     files.foreach((path, content) => os.write(dir / "repo-sha" / os.SubPath(path), content, createFolders = true))
-    files.filter(_._1.endsWith(".sh")).foreach((path, _) => (dir / "repo-sha" / os.SubPath(path)).toIO.setExecutable(true))
+    files.filter(f => isExecutable(f._1)).foreach((path, _) => (dir / "repo-sha" / os.SubPath(path)).toIO.setExecutable(true))
     os.proc("tar", "-czf", "repo.tar.gz", "repo-sha").call(cwd = dir, env = Map("COPYFILE_DISABLE" -> "1"))
     os.read.bytes(dir / "repo.tar.gz")
   }

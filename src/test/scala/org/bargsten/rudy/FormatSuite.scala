@@ -33,7 +33,7 @@ class FormatSuite extends munit.FunSuite {
     val lockfile = Lockfile(
       List(
         LockedFile("a", os.SubPath("a \"b\" \\ü.txt"), version(url, "sha256:1"), None),
-        LockedFile("b", os.SubPath("clean"), version(v2, "sha256:2"), None),
+        LockedFile("b", os.SubPath("clean"), version(v2, "sha256:2").copy(executable = true), None),
         // Another path and range than the base: neither may leak into the other.
         LockedFile(
           "b",
@@ -46,6 +46,7 @@ class FormatSuite extends munit.FunSuite {
     )
     val text = Lockfile.render(lockfile)
     assert(text.contains("source = \"github:acme/ui?tag=v1#abc\"") && text.contains("source = \"github:acme/ui?branch=fix/#12#def\""), text)
+    assert(text.contains("hash = \"sha256:2\", executable = true }"), text)
     val noVersion = Lockfile(List(LockedFile("a", os.SubPath("a"), version(v1.copy(version = Version.Default), "1"), None)), Nil)
     assert(Lockfile.render(noVersion).contains("source = \"github:acme/ui#abc\""))
     assertEquals(Lockfile.parse(Lockfile.render(noVersion)), Right(noVersion))

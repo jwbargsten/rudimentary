@@ -563,6 +563,65 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(changed.map(_.trim.takeWhile(_ != ' ')), List("source", "fetched_at", "{"))
   }
 
+  test("a changed executable bit is applied, unless the user changed it") {
+    val s = Setup()
+    val names = List("both", "clean", "conflict", "edited", "own")
+    def push(sha: String, conflict: String, executable: Boolean): Unit = {
+      s.remote.isExecutable = _ => executable
+      s.remote.push("acme/ui", Main, sha, names.map(n => n -> (if (n == "both") sha else if (n == "conflict") conflict else "1"))*)
+    }
+    def findExecutable(): Set[String] = names.filter(n => (s.root / n).toIO.canExecute).toSet
+    push("sha1", "1", executable = false)
+    s.add("ui", repo, main, names.map(n => n -> n)*)
+    s.write("edited", "local")
+    s.write("conflict", "local")
+    (s.root / "own").toIO.setExecutable(true)
+
+    push("sha2", "2", executable = true)
+    assertEquals(s.outdated().keySet, Set("both", "clean", "conflict", "edited"))
+    s.project.update(Nil, UpdateMode.Keep)
+    assertEquals(findExecutable(), Set("own"))
+    assertEquals(
+      s.update(),
+      Map(
+        "both" -> "updated",
+        "clean" -> "updated, now executable",
+        "conflict" -> "conflict",
+        "edited" -> "modified, now executable",
+        "own" -> "clean"
+      )
+    )
+    assertEquals((findExecutable(), s.read("edited")), (names.toSet - "conflict", "local"))
+    s.project.resolve("conflict")
+    assertEquals(findExecutable(), names.toSet)
+    assertEquals(s.outdated(), Map.empty)
+
+    (s.root / "own").toIO.setExecutable(false)
+    push("sha3", "2", executable = false)
+    s.update()
+    assertEquals(findExecutable(), Set.empty)
+    os.remove(s.root / "clean")
+    s.project.install()
+    assertEquals(findExecutable(), Set.empty)
+  }
+
+  test("a server that answers with something else skips only its dependency") {
+    val s = Setup()
+    val names = List("array", "commit", "good", "tarball")
+    names.foreach { n =>
+      s.remote.push(s"acme/$n", Main, "sha1", "a" -> "1")
+      s.add(n, Source.GitHub("acme", n), main, "a" -> n)
+      s.remote.push(s"acme/$n", Main, "sha2", "a" -> "2")
+    }
+    val login = "<html>Please log in</html>"
+    s.remote.serveUrl("https://api.github.com/repos/acme/commit/commits/refs%2Fheads%2Fmain", login)
+    s.remote.serveUrl("https://api.github.com/repos/acme/array/commits/refs%2Fheads%2Fmain", "[]")
+    s.remote.serveUrl("https://codeload.github.com/acme/tarball/tar.gz/sha2", login)
+    val reports = s.project.update(Nil, UpdateMode.Safe)
+    assertEquals(reports.filter(_.outcome.startsWith("skipped, ")).map(_.name).toSet, names.toSet - "good")
+    assertEquals(names.map(s.read), List("1", "1", "2", "1"))
+  }
+
   test("an unreachable upstream leaves everything as it was") {
     val s = Setup()
     s.remote.push("acme/ui", Main, "sha1", "a" -> "1")

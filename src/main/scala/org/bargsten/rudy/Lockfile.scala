@@ -18,7 +18,7 @@ object Lockfile {
   private val keys = Set("name", "source", "fetched_at", "files", "incoming", "empty")
   // Git allows # in the name of a branch, but not ?.
   private val LockedSource = """(.+?)(?:\?(branch|tag|ref)=([^?]+))?#([^#?]+)""".r
-  private val fileKeys = Snippet.keys ++ Set("path", "upstream", "hash")
+  private val fileKeys = Snippet.keys ++ Set("path", "upstream", "hash", "executable")
 
   def parse(text: String): Either[DecodeError, Lockfile] =
     if (text.isBlank) Right(Lockfile(Nil, Nil))
@@ -75,8 +75,9 @@ object Lockfile {
     path <- table.requireString("path").flatMap(ProjectPath.parseDestination)
     upstream <- table.requireString("upstream").flatMap(ProjectPath.parse)
     hash <- table.requireString("hash")
+    executable <- table.findBoolean("executable")
     snippet <- Snippet.parse(table, path)
-  } yield LockedFile(name, path, LockedVersion(origin, upstream, hash, snippet), None)
+  } yield LockedFile(name, path, LockedVersion(origin, upstream, hash, snippet, executable.getOrElse(false)), None)
 
   private def joinVersions(files: List[LockedFile], incoming: List[LockedFile]): Either[DecodeError, List[LockedFile]] = {
     val byTarget = incoming.map(f => f.target -> f.base).toMap
@@ -117,5 +118,6 @@ object Lockfile {
 
   private def toFields(file: LockedFile): List[(String, String)] =
     List("path" -> quote(file.path.toString), "upstream" -> quote(file.base.upstream.toString), "hash" -> quote(file.base.hash)) ++
+      Option.when(file.base.executable)("executable" -> "true") ++
       file.base.snippet.toFields(file.path)
 }
