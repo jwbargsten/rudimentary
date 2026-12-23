@@ -1,11 +1,12 @@
 # rudy
 
-Installs files and directories from GitHub repositories and URLs into a project, and tracks where each one came from.
+Installs files and directories from GitHub and GitLab repositories and URLs into a project, and tracks where each one came from.
 Scala 3 on Scala Native. No git, no merging: rudy overwrites a file or leaves it alone.
 
 ```sh
 rudy add github:acme/ui@main registry/button.tsx --to src/components/
 rudy add github:acme/skills review --to .claude/skills/review    # a directory
+rudy add gitlab:group/subgroup/project LICENSE                     # gitlab.com only
 rudy add https://example.com/ci.yml --to .github/workflows/ci.yml
 rudy status [--json]
 rudy update [path...] [--force|--keep]
@@ -16,7 +17,8 @@ rudy remove <path>      # delete the dependency and its files
 rudy eject <path>       # stop tracking, keep the files
 ```
 
-Without `@ref`, a GitHub source follows the default branch. `GITHUB_TOKEN` is used if set.
+Without `@ref`, a repository follows its default branch. `GITHUB_TOKEN` and `GITLAB_TOKEN` are used if set, each only for its own host.
+Commands that change a project wait for each other.
 
 ## Files
 

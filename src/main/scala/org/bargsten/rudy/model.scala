@@ -6,38 +6,48 @@ import scala.util.Try
 
 import error.DecodeError
 
+/** A source with refs that resolve to commits. */
+sealed trait Repository
+
 enum Source {
-  case GitHub(owner: String, repo: String)
+  case GitHub(owner: String, repo: String) extends Source, Repository
+  case GitLab(project: String) extends Source, Repository
   case Url(url: String)
 
   override def toString: String = this match {
     case GitHub(owner, repo) => s"github:$owner/$repo"
+    case GitLab(project)     => s"gitlab:$project"
     case Url(url)            => url
   }
 }
 
 object Source {
   private val GitHubPattern = "github:([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)".r
+  private val GitLabPattern = "gitlab:([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)".r
 
   def parse(v: String): Either[DecodeError, Source] = v match {
     case GitHubPattern(owner, repo)                                    => Right(GitHub(owner, repo))
+    case GitLabPattern(project)                                        => Right(GitLab(project))
     case url if url.startsWith("https://") || url.startsWith("http://") => Right(Url(url))
-    case _ => Left(DecodeError(s"invalid source '$v': expected github:<owner>/<repo> or an http(s) URL"))
+    case _ => Left(DecodeError(s"invalid source '$v': expected github:<owner>/<repo>, gitlab:<group>/<project> or an http(s) URL"))
   }
 
-  /** Splits `github:<owner>/<repo>@<ref>`. An `@` in a URL belongs to the URL. */
-  def parseWithRef(v: String): Either[DecodeError, (Source, Option[String])] = v.split("@", 2) match {
-    case Array(_, "") if v.startsWith("github:")       => Left(DecodeError(s"empty ref in '$v'"))
-    case Array(source, ref) if v.startsWith("github:") => parse(source).map((_, Some(ref)))
-    case _                                             => parse(v).map((_, None))
-  }
+  /** Splits `github:<owner>/<repo>@<ref>`, same for gitlab. An `@` in a URL belongs to the URL. */
+  def parseWithRef(v: String): Either[DecodeError, (Source, Option[String])] =
+    if (v.contains("://")) parse(v).map((_, None))
+    else
+      v.split("@", 2) match {
+        case Array(_, "")       => Left(DecodeError(s"empty ref in '$v'"))
+        case Array(source, ref) => parse(source).map((_, Some(ref)))
+        case _                  => parse(v).map((_, None))
+      }
 }
 
 /** What the user asked for: one `[[dependency]]` in rudy.toml. `path` is a file or a directory in the source. */
 final case class Dependency(source: Source, ref: Option[String], path: Option[os.SubPath], to: os.SubPath) {
   def requested: Option[String] = source match {
-    case _: Source.GitHub => Some(ref.getOrElse("HEAD"))
-    case _: Source.Url    => None
+    case _: Repository => Some(ref.getOrElse("HEAD"))
+    case _: Source.Url => None
   }
 
   def installs(dest: os.SubPath): Boolean = dest.startsWith(to)

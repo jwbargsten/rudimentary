@@ -128,6 +128,17 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals((s.read("a"), s.states()), ("2", Map.empty))
   }
 
+  test("GitLab projects in nested groups") {
+    val s      = Setup()
+    val source = Source.parse("gitlab:acme/web/ui").toTry.get
+    s.remote.pushGitLab("acme/web/ui", "HEAD", "sha1", "a" -> "1")
+    s.project.add(source, None, Some(os.SubPath("a")), os.SubPath("a"), force = false)
+    s.remote.pushGitLab("acme/web/ui", "HEAD", "sha2", "a" -> "2")
+    assertEquals(s.update(), Map("a" -> "updated"))
+    assertEquals(s.read("a"), "2")
+    assert(s.read("rudy.lock").contains("source = \"gitlab:acme/web/ui\""))
+  }
+
   test("an unreachable upstream leaves everything as it was") {
     val s = Setup()
     s.remote.push("acme/ui", "main", "sha1", "a" -> "1")

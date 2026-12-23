@@ -11,31 +11,47 @@ import error.{NotFoundError, UpstreamError}
 /** One immutable version of a source. File paths are relative to the source's root. */
 final case class Snapshot(resolved: String, url: String, files: List[RemoteFile])
 
-final class Upstream(backend: SyncBackend, githubToken: Option[String]) {
-  def resolveRef(repo: Source.GitHub, ref: String): String = {
-    val body = get(uri"https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/$ref", githubToken) match {
-      case (StatusCode.Ok, body) => body
-      case (StatusCode.NotFound | StatusCode.UnprocessableEntity, _) =>
-        throw NotFoundError(s"$repo: no ref '$ref', or no access to the repository (GITHUB_TOKEN is used if set)")
-      case (StatusCode.Forbidden | StatusCode.TooManyRequests, _) =>
-        throw UpstreamError(s"$repo: GitHub refused the request, probably its rate limit (GITHUB_TOKEN raises it)")
-      case (status, _) => throw UpstreamError(s"$repo: GitHub answered $status")
+/** Access tokens, each sent only to its own host. */
+final case class Tokens(github: Option[String], gitlab: Option[String])
+
+final class Upstream(backend: SyncBackend, tokens: Tokens) {
+  def resolveRef(repo: Repository, ref: String): String = {
+    val (url, field) = repo match {
+      case Source.GitHub(owner, name) => (uri"https://api.github.com/repos/$owner/$name/commits/$ref", "sha")
+      case Source.GitLab(project)     => (uri"https://gitlab.com/api/v4/projects/$project/repository/commits/$ref", "id")
     }
-    ujson.read(body)("sha").str
+    val (token, tokenName) = findToken(repo)
+    val body = get(url, token) match {
+      case (StatusCode.Ok, body) => body
+      case (StatusCode.NotFound | StatusCode.UnprocessableEntity | StatusCode.Unauthorized, _) =>
+        throw NotFoundError(s"$repo: no ref '$ref', or no access to the repository ($tokenName is used if set)")
+      case (StatusCode.Forbidden | StatusCode.TooManyRequests, _) =>
+        throw UpstreamError(s"$repo: request refused, probably by the rate limit ($tokenName raises it)")
+      case (status, _) => throw UpstreamError(s"$repo: the server answered $status")
+    }
+    ujson.read(body)(field).str
   }
 
   /** For a URL there is no way to ask for a version: callers compare the hash with what they expect. */
   def download(source: Source, resolved: String): Snapshot = source match {
-    case repo: Source.GitHub => downloadRepo(repo, resolved)
-    case Source.Url(url)     => downloadUrl(url)
+    case repo: Repository => downloadRepo(repo, resolved)
+    case Source.Url(url)  => downloadUrl(url)
   }
 
-  def downloadRepo(repo: Source.GitHub, sha: String): Snapshot = {
-    val url     = uri"https://codeload.github.com/${repo.owner}/${repo.repo}/tar.gz/$sha"
-    val archive = GZIPInputStream(ByteArrayInputStream(requireOk(url, githubToken))).readAllBytes()
-    // GitHub puts everything below one directory named after the repository and the commit.
+  def downloadRepo(repo: Repository, sha: String): Snapshot = {
+    val url = repo match {
+      case Source.GitHub(owner, name) => uri"https://codeload.github.com/$owner/$name/tar.gz/$sha"
+      case Source.GitLab(project)     => uri"https://gitlab.com/api/v4/projects/$project/repository/archive.tar.gz?sha=$sha"
+    }
+    val archive = GZIPInputStream(ByteArrayInputStream(requireOk(url, findToken(repo)._1))).readAllBytes()
+    // Both hosts put everything below one directory named after the repository and the commit.
     val files = Tar.extract(archive).map(f => f.copy(path = f.path.dropWhile(_ != '/').drop(1)))
     Snapshot(sha, url.toString, files)
+  }
+
+  private def findToken(repo: Repository): (Option[String], String) = repo match {
+    case _: Source.GitHub => (tokens.github, "GITHUB_TOKEN")
+    case _: Source.GitLab => (tokens.gitlab, "GITLAB_TOKEN")
   }
 
   def downloadUrl(url: String): Snapshot = {

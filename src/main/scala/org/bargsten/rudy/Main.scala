@@ -6,9 +6,9 @@ import sttp.client4.curl.CurlBackend
 import error.{DecodeError, DomainError}
 
 object Main {
-  @main(doc = "Install a file or directory: rudy add github:<owner>/<repo>[@ref] <path> [--to dest], or rudy add <url> [--to dest]")
+  @main(doc = "Install a file or directory: rudy add <repository>[@ref] <path> [--to dest], or rudy add <url> [--to dest]")
   def add(
-      @arg(positional = true, doc = "github:<owner>/<repo>[@ref] or a URL") source: String,
+      @arg(positional = true, doc = "github:<owner>/<repo>[@ref], gitlab:<group>/<project>[@ref] or a URL") source: String,
       @arg(doc = "destination, by default the file name; with a trailing / the directory to put it in") to: Option[String],
       @arg(doc = "overwrite existing files") force: Flag,
       @arg(doc = "file or directory inside the repository") path: Leftover[String]
@@ -62,14 +62,17 @@ object Main {
   @main(doc = "Stop tracking a dependency and keep its files")
   def eject(@arg(positional = true) path: String): Unit = runCommand(printReports(openProject().eject(parsePath(path))))
 
-  private def openProject(): Project = Project(os.pwd, Upstream(CurlBackend(), sys.env.get("GITHUB_TOKEN").filter(_.nonEmpty)))
+  private def openProject(): Project = {
+    def readToken(name: String): Option[String] = sys.env.get(name).filter(_.nonEmpty)
+    Project(os.pwd, Upstream(CurlBackend(), Tokens(readToken("GITHUB_TOKEN"), readToken("GITLAB_TOKEN"))))
+  }
 
   private def parsePath(v: String): os.SubPath = ProjectPath.parse(v).toTry.get
 
   private def chooseDestination(source: Source, path: Option[os.SubPath], to: Option[String]): String = {
     val name = source match {
       case Source.Url(url)  => url.takeWhile(c => c != '?' && c != '#').stripPrefix("https://").stripPrefix("http://").split('/').drop(1).lastOption
-      case _: Source.GitHub => path.map(_.last)
+      case _: Repository => path.map(_.last)
     }
     def requireName(): String = name.filter(_.nonEmpty).getOrElse(throw DecodeError("no file name to install as, pass --to"))
     to match {

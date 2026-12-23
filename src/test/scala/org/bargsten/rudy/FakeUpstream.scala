@@ -14,7 +14,7 @@ final class FakeUpstream {
         case None       => ResponseStub.exact(Array.emptyByteArray, StatusCode.NotFound)
       }
     },
-    None
+    Tokens(None, None)
   )
 
   def serveUrl(url: String, content: String): Unit = responses += url -> content.getBytes
@@ -24,6 +24,12 @@ final class FakeUpstream {
   def push(repo: String, ref: String, sha: String, files: (String, String)*): Unit = {
     responses += s"https://api.github.com/repos/$repo/commits/$ref"    -> s"""{"sha":"$sha"}""".getBytes
     responses += s"https://codeload.github.com/$repo/tar.gz/$sha" -> pack(files)
+  }
+
+  def pushGitLab(project: String, ref: String, sha: String, files: (String, String)*): Unit = {
+    val api = s"https://gitlab.com/api/v4/projects/${project.replace("/", "%2F")}/repository"
+    responses += s"$api/commits/$ref"               -> s"""{"id":"$sha"}""".getBytes
+    responses += s"$api/archive.tar.gz?sha=$sha" -> pack(files)
   }
 
   private def pack(files: Seq[(String, String)]): Array[Byte] = {
