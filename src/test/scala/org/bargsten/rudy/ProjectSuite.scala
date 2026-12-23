@@ -91,11 +91,11 @@ class ProjectSuite extends munit.FunSuite {
         "d/mine" -> "modified, no upstream change",
         "d/both" -> "conflict",
         "d/deleted" -> "deleted, not restored",
-        "d/gone" -> "deleted upstream, file kept",
+        "d/gone" -> "deleted, no longer upstream",
         "d/new" -> "added"
       )
     )
-    assertEquals((s.read("d/clean"), s.read("d/both"), s.read("d/gone")), ("2", "local", "1"))
+    assertEquals((s.read("d/clean"), s.read("d/both"), os.exists(s.root / "d" / "gone")), ("2", "local", false))
     assertEquals(s.update()("d/both"), "conflict")
 
     val status = s.project.readStatus().files.find(_.file.path == os.SubPath("d/both")).get
@@ -406,12 +406,13 @@ class ProjectSuite extends munit.FunSuite {
     s.add("bad", repo, main, "a" -> "a", "b" -> "b")
     s.add("good", repo, main, "x" -> "x", "dir" -> "dir")
     s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "x" -> "2", "dir/c" -> "2")
-    val skipped = "bad" -> "skipped, github:acme/ui: no file or directory 'b' at sha2"
+    s.write("rudy.toml", s.read("rudy.toml").replace("src = \"b\"", "src = \"typo\""))
+    val skipped = "bad" -> "skipped, github:acme/ui: no file or directory 'typo' at sha2"
     assertEquals(s.outdated().get("bad"), Some(skipped._2))
     val reports = s.project.update(Nil, UpdateMode.Safe)
     assertEquals(
       toOutcomes(reports),
-      Map(skipped, "x" -> "updated", "dir/c" -> "updated", "dir/d" -> "deleted upstream, file kept")
+      Map(skipped, "x" -> "updated", "dir/c" -> "updated", "dir/d" -> "deleted, no longer upstream")
     )
     assertEquals(reports.filter(_.problem).map(_.name), List("bad"))
     assertEquals((s.read("a"), s.read("x"), s.states()("a")), ("1", "2", FileState.Clean))
@@ -419,7 +420,49 @@ class ProjectSuite extends munit.FunSuite {
     // Its files stay tracked, also under a new name.
     s.write("rudy.toml", s.read("rudy.toml").replace("name = \"bad\"", "name = \"renamed\""))
     s.update()
-    assertEquals(s.states().keySet, Set("a", "b", "x", "dir/c", "dir/d"))
+    assertEquals(s.states().keySet, Set("a", "b", "x", "dir/c"))
+  }
+
+  test("files that vanish upstream are deleted, unless they were modified") {
+    def setup(): Setup = {
+      val s = Setup()
+      s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "mine" -> "1", "stays" -> "1", "dir/x" -> "1", "dir/Mine" -> "1", "one" -> "1")
+      s.add("ui", repo, main, "a" -> "a", "mine" -> "mine", "stays" -> "stays", "dir" -> "dir")
+      s.add("one", repo, main, "one" -> "one")
+      s.write("mine", "local")
+      s.write("dir/Mine", "local")
+      s.remote.push("acme/ui", Main, "sha2", "stays" -> "2")
+      s
+    }
+    val s = setup()
+    val before = s.read("rudy.toml")
+    val keep = toOutcomes(s.project.update(Nil, UpdateMode.Keep))
+    assertEquals((keep("a"), s.read("a"), s.read("rudy.toml")), ("deleted upstream, kept", "1", before))
+
+    val (deleted, kept) = ("deleted, no longer upstream", "no longer upstream, modified: kept, but no longer tracked")
+    assertEquals(
+      s.update(),
+      Map("a" -> deleted, "one" -> deleted, "dir/x" -> deleted, "mine" -> kept, "dir/Mine" -> kept, "stays" -> "updated")
+    )
+    assertEquals(
+      List("a", "one", "dir/x", "mine", "dir/Mine").map(f => os.exists(s.root / os.SubPath(f))),
+      List(false, false, false, true, true)
+    )
+    // rudy.toml follows, or the next update and install would fail.
+    assertEquals(Manifest.parse(s.read("rudy.toml")).map(_.dependencies.flatMap(_.files.map(_.dst.toString))), Right(List("stays")))
+    assertEquals(s.update(), Map("stays" -> "clean"))
+    assertEquals(toOutcomes(s.project.install()), Map("stays" -> "clean"))
+
+    val r = setup()
+    r.project.update(Nil, UpdateMode.Reset)
+    assertEquals(os.walk(r.root).filter(os.isFile).map(_.last).filterNot(_.startsWith("rudy.")).toSet - ".gitignore" - "lock", Set("stays"))
+
+    // An entry rudy cannot remove from rudy.toml skips the dependency.
+    val t = setup()
+    t.write("rudy.toml", t.read("rudy.toml").replace("files = [\n  {", "files = [{"))
+    val report = t.update()("ui")
+    assert(report.startsWith("skipped, no longer upstream, remove it from rudy.toml: a"), report)
+    assertEquals((t.read("a"), t.read("stays")), ("1", "1"))
   }
 
   test("an unreachable upstream leaves everything as it was") {

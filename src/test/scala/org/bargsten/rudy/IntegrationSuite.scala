@@ -135,15 +135,23 @@ class IntegrationSuite extends munit.FunSuite {
     assertEquals(clone.git("status", "--porcelain"), "")
 
     val report = project.rudy("update", "lib")
-    assert(report.contains("vendor/lib/new: added") && report.contains("vendor/lib/gone: deleted upstream, file kept"), report)
+    assert(report.contains("vendor/lib/new: added") && report.contains("vendor/lib/gone: deleted, no longer upstream"), report)
     assertEquals((project.read("vendor/lib/a"), project.read("all/lib/a"), project.read("pinned")), ("2", "1", "1"))
 
-    // A file that is listed by name must exist. Without it, only this dependency is skipped.
+    // A file listed by name goes too, with its entry in rudy.toml.
     upstream.git("rm", "-q", "docs/x.md")
+    upstream.commit()
+    project.rudy("update")
+    assertEquals((project.exists("vendor/x.md"), project.read("rudy.toml").contains("docs/x.md")), (false, false))
+
+    // A typo skips only its own dependency.
     upstream.commit("lib/a" -> "3")
     os.write.over(w.base / "shared" / "one.txt", "2")
+    val manifest = project.read("rudy.toml")
+    project.write("rudy.toml", manifest.replace("src = \"lib\"", "src = \"libb\""))
     project.rudyFails("update")("lib: skipped, ")
     assertEquals((project.read("vendor/lib/a"), project.read("one.txt")), ("2", "2"))
+    project.write("rudy.toml", manifest)
 
     project.rudy("eject", "next")
     project.rudy("remove", "lib")

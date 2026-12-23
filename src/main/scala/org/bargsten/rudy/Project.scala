@@ -20,7 +20,8 @@ object Report {
 final private case class Step(latest: LockedFile, remote: RemoteFile, current: Option[LockedFile])
 
 /** `gone` files were deleted upstream, `orphaned` ones are no longer in rudy.toml, `upToDate` ones needed no download. `skipped` reports
-  * the dependencies that could not be fetched, their files are among the `unselected`.
+  * the dependencies that could not be fetched, their files are among the `unselected`. `vanished` are the entries of rudy.toml, by
+  * dependency, of which nothing is left upstream.
   */
 final private case class UpdatePlan(
     steps: List[Step],
@@ -28,7 +29,8 @@ final private case class UpdatePlan(
     orphaned: List[LockedFile],
     upToDate: List[LockedFile],
     unselected: List[LockedFile],
-    skipped: List[Report]
+    skipped: List[Report],
+    vanished: List[(String, List[Mapping])]
 )
 
 final case class FileStatus(file: LockedFile, state: FileState, base: Option[os.Path], incoming: Option[os.Path])
@@ -62,7 +64,7 @@ final class Project(root: os.Path, upstream: Upstream) {
       case None           => (wanted, Manifest.append(text, wanted).toTry.get)
       case Some(existing) => (extendDependency(existing, wanted), Manifest.addFiles(text, name, files).toTry.get)
     }
-    val steps = planSteps(dependency, fetchLatest(dependency), loadLockfile(), readClock())
+    val steps = planSteps(dependency, fetchLatest(dependency), loadLockfile(), Nil, readClock())
     if (!force) verifyCanCreate(steps, "--force")
     val installed = steps.map(s => writeUpstream(s.latest, s.remote))
     saveLockfile(loadLockfile().filterNot(f => installed.exists(_.target == f.target)) ++ installed)
@@ -96,6 +98,8 @@ final class Project(root: os.Path, upstream: Upstream) {
     val manifest = readManifest()
     if (mode != UpdateMode.Reset) verifyCanCreate(plan.steps.filter(_.current.isEmpty), "--reset")
     verifyCommitted(plan.steps, manifest, mode)
+    // First, because a renamed file may differ only in case, or take the place of a directory.
+    val gone = plan.gone.map(f => dropGone(f, mode))
     val updated = plan.steps.map { step =>
       step.current match {
         case None          => (writeUpstream(step.latest, step.remote), Report.of(step.latest, "added"))
@@ -103,13 +107,31 @@ final class Project(root: os.Path, upstream: Upstream) {
       }
     }
     plan.orphaned.foreach(clearCache)
-    saveLockfile(updated.map(_._1) ++ plan.gone ++ plan.upToDate ++ plan.unselected)
+    saveLockfile(updated.map(_._1) ++ gone.flatMap(_._1) ++ plan.upToDate ++ plan.unselected)
+    if (mode != UpdateMode.Keep && plan.vanished.nonEmpty)
+      os.write.over(
+        manifestPath,
+        plan.vanished.foldLeft(os.read(manifestPath)) { case (text, (name, mappings)) =>
+          Manifest.removeFiles(text, name, mappings).toTry.get
+        }
+      )
     updated.map(_._2) ++
-      plan.gone.map(Report.of(_, "deleted upstream, file kept")) ++
+      gone.map(_._2) ++
       plan.orphaned.map(Report.of(_, "no longer in rudy.toml, file kept")) ++
       plan.upToDate.map(f => Report.of(f, findState(f).label)) ++
       plan.skipped
   }
+
+  /** Deletes a file that upstream no longer has. A modified one stays, but is no longer tracked. */
+  private def dropGone(file: LockedFile, mode: UpdateMode): (Option[LockedFile], Report) =
+    if (mode == UpdateMode.Keep) (Some(file), Report.of(file, "deleted upstream, kept"))
+    else {
+      clearCache(file)
+      if (mode == UpdateMode.Reset || hashLocal(file).forall(_ == file.baseHash)) {
+        deleteLocal(file)
+        (None, Report.of(file, "deleted, no longer upstream"))
+      } else (None, Report.of(file, "no longer upstream, modified: kept, but no longer tracked"))
+    }
 
   /** What `update` would do, without writing anything. */
   def findOutdated(names: List[String]): List[Report] = {
@@ -143,10 +165,19 @@ final class Project(root: os.Path, upstream: Upstream) {
 
     def isSelected(name: String): Boolean = names.isEmpty || names.contains(name)
     val now = readClock()
+    val manifestText = readIfExists(manifestPath)
     // None when nothing changed. A dependency that fails does not hold up the others.
-    def planDependency(d: Dependency): Either[DomainError, Option[List[Step]]] =
-      try Right(fetchIfChanged(d, locked.filter(_.name == d.name), mode).map(planSteps(d, _, locked, now)))
-      catch { case e: DomainError => Left(e) }
+    def planDependency(d: Dependency): Either[DomainError, Option[List[Step]]] = {
+      val own = locked.filter(_.name == d.name)
+      try {
+        val steps = fetchIfChanged(d, own, mode).map(planSteps(d, _, locked, own, now))
+        steps.map(findVanished(d, _)).filter(_.nonEmpty && mode != UpdateMode.Keep).foreach { mappings =>
+          if (Manifest.removeFiles(manifestText, d.name, mappings).isLeft)
+            throw NotFoundError(s"no longer upstream, remove it from $ManifestName: ${mappings.map(_.src).mkString(", ")}")
+        }
+        Right(steps)
+      } catch { case e: DomainError => Left(e) }
+    }
     val planned = fetchInParallel(dependencies.filter(d => isSelected(d.name)))(planDependency).toList.sortBy(_._1.name)
     val failed = planned.collect { case (d, Left(e)) => d -> e }
     val chosen = planned.collect { case (d, Right(steps)) => d -> steps }
@@ -159,9 +190,14 @@ final class Project(root: os.Path, upstream: Upstream) {
     val (tracked, orphaned) = selected.partition(f => dependencies.exists(d => d.name == f.name && d.findMapping(f).nonEmpty))
     val (gone, upToDate) = tracked.partition(f => chosen.exists((d, steps) => d.name == f.name && steps.nonEmpty))
     // Damaged markers must show before the first file is written.
-    (steps.map(_.latest) ++ upToDate).foreach(readLocal)
-    UpdatePlan(steps, gone, orphaned, upToDate, others, failed.map((d, e) => Report(d.name, None, s"skipped, ${e.msg}", problem = true)))
+    (steps.map(_.latest) ++ upToDate ++ gone).foreach(readLocal)
+    val skipped = failed.map((d, e) => Report(d.name, None, s"skipped, ${e.msg}", problem = true))
+    val vanished = chosen.flatMap((d, steps) => steps.map(s => d.name -> findVanished(d, s))).filter(_._2.nonEmpty)
+    UpdatePlan(steps, gone, orphaned, upToDate, others, skipped, vanished)
   }
+
+  private def findVanished(dependency: Dependency, steps: List[Step]): List[Mapping] =
+    dependency.files.filterNot(m => steps.exists(s => m.installs(s.latest)))
 
   private def updateFile(current: LockedFile, latest: LockedFile, remote: RemoteFile, mode: UpdateMode): (LockedFile, Report) = {
     val local = hashLocal(current)
@@ -321,8 +357,15 @@ final class Project(root: os.Path, upstream: Upstream) {
     } finally pool.shutdown()
   }
 
-  private def planSteps(dependency: Dependency, snapshot: Snapshot, locked: List[LockedFile], now: Instant): List[Step] =
-    selectFiles(dependency, snapshot).map { (dest, whole, snippet) =>
+  /** `installed` are the files the dependency already has. */
+  private def planSteps(
+      dependency: Dependency,
+      snapshot: Snapshot,
+      locked: List[LockedFile],
+      installed: List[LockedFile],
+      now: Instant
+  ): List[Step] =
+    selectFiles(dependency, snapshot, installed).map { (dest, whole, snippet) =>
       val target = (dest, Option.when(snippet.isBlock)(dependency.name))
       val current = locked.find(_.target == target)
       val remote = snippet.extract(whole)
@@ -330,12 +373,20 @@ final class Project(root: os.Path, upstream: Upstream) {
       Step(file.copy(baseHash = remote.hash, localHash = remote.hash, snippet = snippet), remote, current)
     }
 
-  private def selectFiles(dependency: Dependency, snapshot: Snapshot): List[(os.SubPath, RemoteFile, Snippet)] =
+  private def selectFiles(
+      dependency: Dependency,
+      snapshot: Snapshot,
+      installed: List[LockedFile]
+  ): List[(os.SubPath, RemoteFile, Snippet)] =
     dependency.files.flatMap { mapping =>
       val files = snapshot.files.filter(f => Selection(List(mapping.src)).includes(f.path))
-      if (files.isEmpty || (snapshot.isFile && mapping.src != os.sub))
+      // What was installed from here has vanished upstream. What never was is a typo.
+      val wasInstalled = installed.exists(f =>
+        f.source == dependency.source && mapping.installs(f) && f.upstream == mapping.src / f.path.relativeTo(mapping.dst)
+      )
+      if ((files.isEmpty && !wasInstalled) || (snapshot.isFile && mapping.src != os.sub))
         throw NotFoundError(s"${dependency.source}: no file or directory '${mapping.src}'${snapshot.commit.fold("")(c => s" at $c")}")
-      if (!mapping.snippet.isEmpty && !snapshot.isFile && !files.exists(_.path == mapping.src.toString))
+      if (files.nonEmpty && !mapping.snippet.isEmpty && !snapshot.isFile && !files.exists(_.path == mapping.src.toString))
         throw ForbiddenError(s"${dependency.name}: '${
             if (mapping.src == os.sub) dependency.source else mapping.src
           }' is a directory: range, indent and block need a single file")

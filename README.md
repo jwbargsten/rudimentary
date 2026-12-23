@@ -121,8 +121,11 @@ name = "ui"
 on_conflict = "keep"
 ```
 
-A dependency that cannot be fetched is skipped and the others are updated, for example when a file listed in `files` no longer exists upstream.
-A file that disappears from a listed directory stays in the project and is reported on each update.
+A dependency that cannot be fetched is skipped and the others are updated, for example when the server is down or a branch is gone.
+
+When a file or directory no longer exists upstream, `update` deletes its files here too, and removes an entry of `files` that has nothing left
+from `rudy.toml`. Files with local changes stay, but are no longer tracked. `--keep` deletes nothing, `--reset` deletes modified files as well.
+An entry that was never installed is an error, and so is a URL that no longer exists.
 
 `update` exits with 1 when there were conflicts, overwritten or not, or skipped dependencies, `outdated` when there is anything to update. To resolve a conflict that was kept, edit the file, then run
 `rudy resolve`.
