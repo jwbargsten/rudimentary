@@ -528,7 +528,7 @@ class ProjectSuite extends munit.FunSuite {
     s.add("a", repo, main, "a" -> "a")
     val snippet = Snippet.of(None, None, true, Some("#"), os.SubPath("c")).toTry.get
     s.project.add("b", repo, main, List(Mapping(os.SubPath("b"), os.SubPath("c"), snippet)), force = false)
-    s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "b" -> "# >>> rudy:b\n")
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "b" -> "# >>> rudy:other\n")
     assert(s.update()("b").startsWith("skipped, "))
     assertEquals(s.states(), Map("a" -> FileState.Clean, "c" -> FileState.Clean))
     assertEquals(s.read("a"), "2")
@@ -660,6 +660,75 @@ class ProjectSuite extends munit.FunSuite {
     intercept[ForbiddenError](s.project.resolve("u"))
     s.write("x", block)
     assertEquals(toOutcomes(s.project.resolve("u")), Map("x" -> "resolved, modified"))
+  }
+
+  test("status, outdated and install agree on whether the lockfile matches rudy.toml") {
+    val s = Setup()
+    s.remote.push("acme/ui", "refs/tags/v1", "sha1", "a" -> "1", "b" -> "1")
+    s.remote.push("acme/ui", "refs/tags/v2", "sha2", "a" -> "1", "b" -> "1")
+    s.add("u", repo, Version.Tag("v1"), "a" -> "a")
+    val toml = s.read("rudy.toml")
+    assertEquals((s.project.readStatus().changed, s.outdated()), (Nil, Map.empty))
+    val changes = Map(
+      toml.replace("v1", "v2") -> Map("u" -> "rudy.lock does not match rudy.toml"),
+      toml.replace("\n]\n", "\n  { src = \"b\", dst = \"b\" },\n]\n") -> Map("b" -> "new"),
+      "" -> Map("a" -> "no longer in rudy.toml")
+    )
+    for ((edited, outdated) <- changes) {
+      s.write("rudy.toml", edited)
+      assertEquals((s.project.readStatus().changed, s.outdated()), (List("u"), outdated))
+      intercept[ForbiddenError](s.project.install())
+    }
+    s.write("rudy.toml", toml.replace("v1", "v2"))
+    s.update()
+    assertEquals((s.project.readStatus().changed, s.outdated()), (Nil, Map.empty))
+  }
+
+  test("a new comment style reaches the markers, also around local changes") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1\n")
+    val snippet = Snippet.of(None, None, true, Some("#"), os.SubPath("x")).toTry.get
+    s.project.add("u", repo, main, List(Mapping(os.SubPath("a"), os.SubPath("x"), snippet)), force = false)
+    def setComment(from: String, to: String): Unit = s.write("rudy.toml", s.read("rudy.toml").replace(s"\"$from\"", s"\"$to\""))
+    setComment("#", "//")
+    assertEquals(s.outdated(), Map("x" -> "outdated, new comment style"))
+    assertEquals(s.update(), Map("x" -> "updated, new comment style"))
+    assertEquals(s.read("x"), "// >>> rudy:u\n1\n// <<< rudy:u\n")
+    s.write("x", s.read("x").replace("1", "local"))
+    setComment("//", ";")
+    assertEquals(s.update(), Map("x" -> "modified, new comment style"))
+    assertEquals(s.read("x"), "; >>> rudy:u\nlocal\n; <<< rudy:u\n")
+  }
+
+  test("an unreadable local source skips only its dependency") {
+    val s = Setup()
+    os.makeDir.all(s.shared)
+    for (n <- List("a", "b")) {
+      os.write(s.shared / n, "1")
+      s.add(n, Source.Local(s"../shared/$n"), Version.Default, "" -> n)
+      os.write.over(s.shared / n, "2")
+    }
+    (s.shared / "a").toIO.setReadable(false, false)
+    val outcomes = s.update()
+    assert(outcomes("a").startsWith("skipped, "), outcomes)
+    assertEquals((outcomes("b"), s.read("a")), ("updated", "1"))
+  }
+
+  test("remove and add after rudy.toml was edited by hand") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1")
+    s.add("old", repo, main, "a" -> "a", "b" -> "b")
+    s.write("rudy.toml", s.read("rudy.toml").replace("old", "new"))
+    assertEquals(toOutcomes(s.project.remove("new", force = false)), Map("new" -> "removed", "a" -> "deleted", "b" -> "deleted"))
+    assertEquals((os.exists(s.root / "a"), s.states()), (false, Map.empty))
+
+    s.add("u", repo, main, "a" -> "a", "b" -> "b")
+    s.remote.push("acme/ui", Main, "sha2", "b" -> "1")
+    s.update()
+    s.write("rudy.toml", s.read("rudy.toml").replace("  { src = \"a\", dst = \"a\" },\n", ""))
+    s.remote.push("acme/ui", Main, "sha3", "a" -> "1", "b" -> "1")
+    s.add("u", repo, main, "a" -> "a")
+    assertEquals((s.states().keySet, s.project.readStatus().empty), (Set("a", "b"), Nil))
   }
 
   test("a file moves below its old path") {

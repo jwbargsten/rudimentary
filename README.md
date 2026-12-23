@@ -79,7 +79,8 @@ files = [
 
 Everything is sorted, with one line per file: a new commit changes `source`, `fetched_at` and the lines of the files that changed. `source`
 ends with the branch, tag or ref you asked for and the commit it stood for. URLs and local paths have neither, the hash of each file is its
-version. The file describes only what came from upstream. For local changes, use `rudy status`.
+version. The file describes only what came from upstream. For local changes, use `rudy status`. It also says when `rudy.lock` does not match
+`rudy.toml` any more.
 
 - In a conflict, a dependency has two tables, one per commit. The older one has the version your file builds on under `files`, the newer one
   has the version that waits for `rudy resolve` under `incoming`.

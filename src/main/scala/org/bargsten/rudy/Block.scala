@@ -6,6 +6,7 @@ import error.ForbiddenError
 object Block {
   private val Start = ">>>"
   private val End = "<<<"
+  private val AnyName = "[A-Za-z0-9_-]+"
 
   /** The text between the markers, or None without markers. */
   def read(text: String, name: String, path: os.SubPath): Option[String] = {
@@ -13,10 +14,10 @@ object Block {
     findMarkers(lines, name, path).map((start, end) => lines.slice(start + 1, end).mkString)
   }
 
-  /** Content with markers of its own would damage the block. */
-  def verifyContent(content: String, name: String, path: os.SubPath): Unit =
-    if (Snippet.toLines(content).exists(l => isMarker(l, Start, name) || isMarker(l, End, name)))
-      throw ForbiddenError(s"$path: the source contains rudy's markers for '$name' itself")
+  /** Content with markers of its own would damage the block, or that of another dependency in the same file. */
+  def verifyContent(content: String, path: os.SubPath): Unit =
+    if (Snippet.toLines(content).exists(l => isMarker(l, Start, AnyName) || isMarker(l, End, AnyName)))
+      throw ForbiddenError(s"$path: the source contains rudy's markers itself")
 
   /** Replaces the block where it is, or appends it. */
   def write(text: String, name: String, path: os.SubPath, content: String, snippet: Snippet): String = {

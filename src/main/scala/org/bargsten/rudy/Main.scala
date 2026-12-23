@@ -70,7 +70,8 @@ object Main {
       printReports(
         status.files.map(f => Report.of(f.file, f.state.label)) ++
           status.empty.map(e => Report(e.name, Some(e.mapping.dst), "empty")) ++
-          status.notInstalled.map(d => Report(d.name, None, "not installed, run 'rudy update'"))
+          status.notInstalled.map(Report(_, None, "not installed, run 'rudy update'")) ++
+          status.changed.map(Report(_, None, "rudy.lock does not match rudy.toml, run 'rudy update'"))
       )
   }
 
@@ -149,7 +150,8 @@ object Main {
         )
       },
       "empty" -> status.empty.map(e => ujson.Obj("name" -> e.name, "path" -> e.mapping.dst.toString)),
-      "notInstalled" -> status.notInstalled.map(_.name)
+      "notInstalled" -> status.notInstalled,
+      "changed" -> status.changed
     )
   }
 

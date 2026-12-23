@@ -1,6 +1,6 @@
 package org.bargsten.rudy
 
-import java.io.ByteArrayInputStream
+import java.io.{ByteArrayInputStream, IOException}
 import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
 
@@ -89,7 +89,11 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
   }
 
   /** Symlinks and `.git` are left out, as they are from repositories. */
-  def readLocal(path: String, selection: Selection): Snapshot = {
+  def readLocal(path: String, selection: Selection): Snapshot =
+    try readLocalFiles(path, selection)
+    catch { case e: IOException => throw UpstreamError(s"$path: ${e.getClass.getSimpleName}: ${e.getMessage}") }
+
+  private def readLocalFiles(path: String, selection: Selection): Snapshot = {
     val source = os.Path(path, root)
     def readFile(file: os.Path, name: String): RemoteFile = RemoteFile(name, os.read.bytes(file), file.toIO.canExecute)
 

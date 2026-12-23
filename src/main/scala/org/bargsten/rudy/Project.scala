@@ -40,7 +40,8 @@ final private case class UpdatePlan(
 
 final case class FileStatus(file: LockedFile, state: FileState, base: Option[os.Path], incoming: Option[os.Path])
 
-final case class ProjectStatus(files: List[FileStatus], empty: List[EmptyEntry], notInstalled: List[Dependency])
+/** `notInstalled` and `changed` are names of dependencies, the latter where the lockfile does not match rudy.toml. */
+final case class ProjectStatus(files: List[FileStatus], empty: List[EmptyEntry], notInstalled: List[String], changed: List[String])
 
 object Project {
   val ManifestName = "rudy.toml"
@@ -72,7 +73,8 @@ final class Project(root: os.Path, upstream: Upstream) {
     val steps = planSteps(dependency, fetchLatest(dependency), lockfile, Lockfile(Nil, Nil), readClock())
     verifyNoObstacles(steps.flatMap(findObstacle(_, Nil, Option.unless(force)("--force overwrites it"))))
     val installed = steps.map(s => writeUpstream(s.latest, s.remote))
-    saveLockfile(lockfile.copy(files = lockfile.files.filterNot(f => installed.exists(_.target == f.target)) ++ installed))
+    val empty = lockfile.empty.filterNot(e => e.name == name && dependency.files.exists(_.hasSamePaths(e.mapping)))
+    saveLockfile(Lockfile(lockfile.files.filterNot(f => installed.exists(_.target == f.target)) ++ installed, empty))
     os.write.over(manifestPath, edited)
     installed.map(Report.of(_, "added"))
   }
@@ -145,13 +147,16 @@ final class Project(root: os.Path, upstream: Upstream) {
             case UpdateAction.KeepDeleted if step.latest.base.hash != current.base.hash =>
               Some(Report.of(current, s"outdated and deleted, $versions"))
             case _ =>
-              Option.when(changesMode(current, step.latest.base))(Report.of(current, s"outdated, ${describeMode(step.latest.base)}"))
+              findFormChange(current, step.latest.base).map(change => Report.of(current, s"outdated, $change"))
           }
       }
     }
-    changed ++ plan.gone.map(Report.of(_, "deleted upstream")) ++
+    val reports = changed ++ plan.gone.map(Report.of(_, "deleted upstream")) ++
       plan.orphaned.map(Report.of(_, "no longer in rudy.toml")) ++
       plan.skipped
+    val stale = findStale(loadManifest(), loadLockfile())
+      .filter(n => (names.isEmpty || names.contains(n)) && !reports.exists(_.name == n))
+    reports ++ stale.map(Report(_, None, s"$LockfileName does not match $ManifestName"))
   }
 
   private def planUpdate(names: List[String], mode: UpdateMode): UpdatePlan = {
@@ -244,13 +249,13 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def updateFile(step: Step, mode: UpdateMode): (LockedFile, Report) = {
     val latest = step.latest
     val action = decide(step, mode)
-    val changedMode = step.current.exists(changesMode(_, latest.base))
+    val change = step.current.flatMap(findFormChange(_, latest.base))
     val (file, outcome) = (action, step.current) match {
-      case (UpdateAction.Nothing | UpdateAction.KeepLocal, Some(current)) if changedMode && mode == UpdateMode.Keep =>
+      case (UpdateAction.Nothing | UpdateAction.KeepLocal, Some(current)) if change.nonEmpty && mode == UpdateMode.Keep =>
         (current.copy(name = latest.name), "kept, upstream changed")
-      case (UpdateAction.Nothing, _) if changedMode => (adoptBase(latest, step.remote), s"updated, ${describeMode(latest.base)}")
-      case (UpdateAction.KeepLocal, Some(current)) if changedMode && latest.base.hash == current.base.hash =>
-        (adoptBase(latest, step.remote), s"modified, ${describeMode(latest.base)}")
+      case (UpdateAction.Nothing, _) if change.nonEmpty => (adoptBase(latest, step.remote), s"updated, ${change.mkString}")
+      case (UpdateAction.KeepLocal, Some(current)) if change.nonEmpty && latest.base.hash == current.base.hash =>
+        (adoptBase(latest, step.remote), s"modified, ${change.mkString}")
       case (UpdateAction.Overwrite, _)                            => (writeUpstream(latest, step.remote), "updated")
       case (UpdateAction.OverwriteConflict, _)                    => (writeUpstream(latest, step.remote), Overwritten)
       case (UpdateAction.Nothing, _)                              => (adoptBase(latest, step.remote), "clean")
@@ -264,19 +269,22 @@ final class Project(root: os.Path, upstream: Upstream) {
         cache.storeIncoming(latest, step.remote)
         (current.copy(name = latest.name, incoming = Some(latest.base)), "conflict")
     }
-    if (changedMode && file.base == latest.base) writeMode(latest)
+    if (change.nonEmpty && file.base == latest.base) writeForm(latest)
     (file, Report.of(latest, outcome).copy(problem = action == UpdateAction.Conflict || action == UpdateAction.OverwriteConflict))
   }
 
-  /** Whether upstream changed the executable bit, and the file here does not have the new one yet. The user's own bit stays otherwise. */
-  private def changesMode(current: LockedFile, latest: LockedVersion): Boolean = {
+  /** What a new version changes besides the text: the executable bit, unless the user's file has it already, or the markers of a block. */
+  private def findFormChange(current: LockedFile, latest: LockedVersion): Option[String] = {
     val path = root / current.path
-    !current.isBlock && current.base.executable != latest.executable && os.isFile(path) && path.toIO.canExecute != latest.executable
+    if (current.isBlock)
+      Option.when(current.base.snippet.comment != latest.snippet.comment && readLocal(current).nonEmpty)("new comment style")
+    else if (current.base.executable == latest.executable || !os.isFile(path) || path.toIO.canExecute == latest.executable) None
+    else Some(if (latest.executable) "now executable" else "no longer executable")
   }
 
-  private def writeMode(file: LockedFile): Unit = (root / file.path).toIO.setExecutable(file.base.executable, false)
-
-  private def describeMode(version: LockedVersion): String = if (version.executable) "now executable" else "no longer executable"
+  private def writeForm(file: LockedFile): Unit =
+    if (file.isBlock) readLocal(file).foreach(writeBlock(file, _))
+    else (root / file.path).toIO.setExecutable(file.base.executable, false)
 
   def readStatus(): ProjectStatus = {
     val lockfile = loadLockfile()
@@ -288,11 +296,9 @@ final class Project(root: os.Path, upstream: Upstream) {
         cache.find(CacheKind.Incoming, f)
       )
     }
-    ProjectStatus(
-      files,
-      lockfile.empty,
-      loadManifest().filterNot(d => lockfile.files.exists(_.name == d.name) || lockfile.empty.exists(_.name == d.name))
-    )
+    val known = (lockfile.files.map(_.name) ++ lockfile.empty.map(_.name)).toSet
+    val (changed, notInstalled) = findStale(loadManifest(), lockfile).partition(known)
+    ProjectStatus(files, lockfile.empty, notInstalled, changed)
   }
 
   /** Unified diffs base→local and, for a conflict, base→incoming. */
@@ -328,7 +334,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     val reports = resolved.map(f => Report.of(f, s"resolved, ${findState(f).label}"))
     // The base is not needed, and may no longer be available.
     cache.promoteIncoming(conflicts)
-    conflicts.zip(resolved).foreach((old, file) => if (changesMode(old, file.base)) writeMode(file))
+    conflicts.zip(resolved).foreach((old, file) => if (findFormChange(old, file.base).nonEmpty) writeForm(file))
     val lockfile = loadLockfile()
     saveLockfile(lockfile.copy(files = lockfile.files.filterNot(conflicts.contains) ++ resolved))
     reports
@@ -341,7 +347,7 @@ final class Project(root: os.Path, upstream: Upstream) {
       throw ForbiddenError(s"locally modified: ${changed.map(_.path).mkString(", ")} (use --force to delete, or eject)")
     untrack(name, files)
     files.foreach(deleteLocal)
-    Report(name, None, "removed") :: files.map(Report.of(_, "deleted"))
+    Report(name, None, "removed") :: files.map(f => Report(name, Some(f.path), "deleted"))
   }
 
   def eject(name: String): List[Report] = withLock {
@@ -350,18 +356,22 @@ final class Project(root: os.Path, upstream: Upstream) {
     untrack(name, files)
     files.filter(_.isBlock).foreach(f => editLocal(f)(Block.removeMarkers(_, f.name, f.path)))
     Report(name, None, "no longer tracked") ::
-      files.map(f => Report.of(f, if (f.isBlock) "text kept, markers removed" else "file kept"))
+      files.map(f => Report(name, Some(f.path), if (f.isBlock) "text kept, markers removed" else "file kept"))
   }
 
+  /** Also those locked under an old name, when the dependency was renamed in rudy.toml. */
   private def findDependencyFiles(name: String): List[LockedFile] = {
-    if (!loadManifest().exists(_.name == name)) throw NotFoundError(s"no dependency '$name'")
-    loadLockfile().files.filter(_.name == name)
+    val dependencies = loadManifest()
+    val dependency = dependencies.find(_.name == name).getOrElse(throw NotFoundError(s"no dependency '$name'"))
+    def isRenamed(f: LockedFile): Boolean =
+      !dependencies.exists(_.name == f.name) && f.base.origin.source == dependency.source && dependency.findMapping(f).nonEmpty
+    loadLockfile().files.filter(f => f.name == name || isRenamed(f))
   }
 
   private def untrack(name: String, files: List[LockedFile]): Unit = {
     os.write.over(manifestPath, Manifest.remove(os.read(manifestPath), name).toTry.get)
     val lockfile = loadLockfile()
-    saveLockfile(Lockfile(lockfile.files.filterNot(_.name == name), lockfile.empty.filterNot(_.name == name)))
+    saveLockfile(Lockfile(lockfile.files.filterNot(files.contains), lockfile.empty.filterNot(_.name == name)))
     files.foreach(cache.clear)
   }
 
@@ -404,7 +414,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def planSteps(dependency: Dependency, snapshot: Snapshot, lockfile: Lockfile, known: Lockfile, now: Instant): List[Step] =
     selectFiles(dependency, snapshot, known).map { (dest, whole, mapping) =>
       val remote = mapping.snippet.extract(whole)
-      if (mapping.snippet.isBlock) Block.verifyContent(Snippet.decode(remote.content, whole.path), dependency.name, dest)
+      if (mapping.snippet.isBlock) Block.verifyContent(Snippet.decode(remote.content, whole.path), dest)
       val origin = Origin(dependency.source, dependency.version, snapshot.commit, now)
       val version = LockedVersion(
         origin,
@@ -503,10 +513,15 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def isSameFile(a: os.Path, b: os.Path): Boolean =
     a == b || (os.exists(a) && os.exists(b) && Files.isSameFile(a.toNIO, b.toNIO))
 
-  private def verifyLockfileCurrent(dependencies: List[Dependency], lockfile: Lockfile): Unit = {
+  /** The names of the dependencies for which rudy.lock does not match rudy.toml. */
+  private def findStale(dependencies: List[Dependency], lockfile: Lockfile): List[String] = {
     val changed = dependencies.filterNot(_.isLockedIn(lockfile)).map(_.name)
     val removed = lockfile.files.map(_.name).filterNot(n => dependencies.exists(_.name == n))
-    val stale = (changed ++ removed).distinct
+    (changed ++ removed).distinct
+  }
+
+  private def verifyLockfileCurrent(dependencies: List[Dependency], lockfile: Lockfile): Unit = {
+    val stale = findStale(dependencies, lockfile)
     if (stale.nonEmpty) throw ForbiddenError(s"$LockfileName does not match $ManifestName for ${stale.mkString(", ")}: run 'rudy update'")
   }
 
