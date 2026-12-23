@@ -162,7 +162,7 @@ class ProjectSuite extends munit.FunSuite {
     s.add("a", repo, main, "a" -> "a")
     s.write(
       "rudy.toml",
-      s.read("rudy.toml").replace("branch = \"main\"", "tag = \"v2\"").replace(",\n]\n", ",\n{ path = \"b\", to = \"b\" }]\n")
+      s.read("rudy.toml").replace("branch = \"main\"", "tag = \"v2\"").replace(",\n]\n", ",\n{ src = \"b\", dst = \"b\" }]\n")
     )
     intercept[ForbiddenError](s.project.install())
     assertEquals(s.update(), Map("a" -> "updated", "b" -> "added"))

@@ -6,14 +6,14 @@ import sttp.client4.curl.CurlBackend
 import error.{DecodeError, DomainError}
 
 object Main {
-  private val valueOptions = Set("--to", "--branch", "--tag", "--ref")
+  private val valueOptions = Set("--dst", "--branch", "--tag", "--ref")
 
-  @main(doc = "Install files as a named dependency, or add files to one: rudy add <name> <source> [path...] [--branch b] [--to dest]")
+  @main(doc = "Install files as a named dependency, or add files to one: rudy add <name> <source> [path...] [--branch b] [--dst dest]")
   def add(
       @arg(positional = true, doc = "name of the dependency") name: String,
       @arg(positional = true, doc = "github:<owner>/<repo>, gitlab:<group>/<project>, git+<url>, a URL or a local path like ../shared")
       source: String,
-      @arg(doc = "destination, by default the file name; with a trailing / the directory to put it in") to: Option[String],
+      @arg(doc = "destination, by default the file name; with a trailing / the directory to put it in") dst: Option[String],
       @arg(doc = "follow a branch, by default the repository's default branch") branch: Option[String],
       @arg(doc = "use a tag") tag: Option[String],
       @arg(doc = "use a full commit hash or refs/...") ref: Option[String],
@@ -22,7 +22,7 @@ object Main {
   ): Unit = runCommand {
     val parsed = Source.parse(source).toTry.get
     val version = Version.of(branch, tag, ref).toTry.get
-    printReports(openProject().add(name, parsed, version, chooseMappings(parsed, paths.value.toList, to), force.value))
+    printReports(openProject().add(name, parsed, version, chooseMappings(parsed, paths.value.toList, dst), force.value))
   }
 
   @main(doc = "Restore missing files exactly as locked in rudy.lock")
@@ -82,13 +82,13 @@ object Main {
     Project(os.pwd, Upstream(os.pwd, CurlBackend(), Tokens(readToken("GITHUB_TOKEN"), readToken("GITLAB_TOKEN"))))
   }
 
-  private[rudy] def chooseMappings(source: Source, paths: List[String], to: Option[String]): List[Mapping] = {
+  private[rudy] def chooseMappings(source: Source, paths: List[String], dst: Option[String]): List[Mapping] = {
     def chooseDestination(name: Option[String]): os.SubPath = {
-      def requireName(): String = name.filter(_.nonEmpty).getOrElse(throw DecodeError("no file name to install as, pass --to"))
-      val dest = to match {
+      def requireName(): String = name.filter(_.nonEmpty).getOrElse(throw DecodeError("no file name to install as, pass --dst"))
+      val dest = dst match {
         case None                           => requireName()
         case Some(dir) if dir.endsWith("/") => dir + requireName()
-        case Some(_) if paths.size > 1      => throw DecodeError("--to must end with / when there are several paths")
+        case Some(_) if paths.size > 1      => throw DecodeError("--dst must end with / when there are several paths")
         case Some(dest)                     => dest
       }
       ProjectPath.parseDestination(dest).toTry.get
@@ -97,8 +97,8 @@ object Main {
       case Nil => List(Mapping(os.sub, chooseDestination(findFileName(source))))
       case _   =>
         paths.map { v =>
-          val path = ProjectPath.parse(v).toTry.get
-          Mapping(path, chooseDestination(Some(path.last)))
+          val src = ProjectPath.parse(v).toTry.get
+          Mapping(src, chooseDestination(Some(src.last)))
         }
     }
   }
@@ -140,7 +140,7 @@ object Main {
     )
   }
 
-  /** mainargs reads everything after the first path as a path, so `README --to docs/` needs its options in front. */
+  /** mainargs reads everything after the first path as a path, so `README --dst docs/` needs its options in front. */
   private[rudy] def moveOptionsFirst(args: List[String]): List[String] = {
     def split(rest: List[String]): (List[String], List[String]) = rest match {
       case option :: value :: tail if valueOptions(option) =>

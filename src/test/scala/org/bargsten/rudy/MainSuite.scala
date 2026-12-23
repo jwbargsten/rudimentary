@@ -5,15 +5,15 @@ import error.DecodeError
 class MainSuite extends munit.FunSuite {
   test("options may follow paths") {
     assertEquals(
-      Main.moveOptionsFirst(List("add", "ui", "github:a/b", "README", "--to", "docs/", "--tag", "v1", "--force")),
-      List("add", "--to", "docs/", "--tag", "v1", "--force", "ui", "github:a/b", "README")
+      Main.moveOptionsFirst(List("add", "ui", "github:a/b", "README", "--dst", "docs/", "--tag", "v1", "--force")),
+      List("add", "--dst", "docs/", "--tag", "v1", "--force", "ui", "github:a/b", "README")
     )
   }
 
   test("destinations") {
     val repo = Source.GitHub("a", "b")
     def choose(source: Source, paths: List[String], to: Option[String]): List[(String, String)] =
-      Main.chooseMappings(source, paths, to).map(m => (m.path.toString, m.to.toString))
+      Main.chooseMappings(source, paths, to).map(m => (m.src.toString, m.dst.toString))
     assertEquals(choose(repo, List("x/a", "y"), None), List("x/a" -> "a", "y" -> "y"))
     assertEquals(choose(repo, List("x/a", "y"), Some("d/")), List("x/a" -> "d/a", "y" -> "d/y"))
     assertEquals(choose(repo, List("x/a"), Some("d")), List("x/a" -> "d"))

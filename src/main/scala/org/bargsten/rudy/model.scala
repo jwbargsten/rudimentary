@@ -90,22 +90,22 @@ object Version {
     }
 }
 
-/** Installs a file or directory of the source to a destination. An empty `path` means the whole source. */
-final case class Mapping(path: os.SubPath, to: os.SubPath)
+/** Installs a file or directory of the source to a destination. An empty `src` means the whole source. */
+final case class Mapping(src: os.SubPath, dst: os.SubPath)
 
 /** What the user asked for: a named collection of files from one source, one `[[dependency]]` in rudy.toml. */
 final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping]) {
-  def findMapping(dest: os.SubPath): Option[Mapping] = files.find(m => dest.startsWith(m.to))
+  def findMapping(dest: os.SubPath): Option[Mapping] = files.find(m => dest.startsWith(m.dst))
 }
 
 object Dependency {
   def of(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Dependency] = source match {
-    case _ if !name.matches("[A-Za-z0-9_-]+")            => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
-    case _ if files.isEmpty                              => Left(DecodeError(s"$name: no files"))
-    case _: Source.Url if files.exists(_.path != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'to'"))
+    case _ if !name.matches("[A-Za-z0-9_-]+")           => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
+    case _ if files.isEmpty                             => Left(DecodeError(s"$name: no files"))
+    case _: Source.Url if files.exists(_.src != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'dst'"))
     case _: (Source.Url | Source.Local) if version != Version.Default =>
       Left(DecodeError(s"$name: only repositories have branches, tags and refs"))
-    case _ => Right(Dependency(name, source, version, files.sortBy(m => (m.path.toString, m.to.toString))))
+    case _ => Right(Dependency(name, source, version, files.sortBy(m => (m.src.toString, m.dst.toString))))
   }
 }
 
