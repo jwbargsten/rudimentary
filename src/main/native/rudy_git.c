@@ -44,8 +44,8 @@ static int acquire_credential(git_credential **out, const char *url, const char 
 }
 
 static const git_remote_head *find_head(const git_remote_head **heads, size_t count, const char *ref) {
-    // Same precedence as git. The peeled ^{} entry of an annotated tag is its commit.
-    static const char *formats[] = {"%s", "refs/%s", "refs/tags/%s^{}", "refs/tags/%s", "refs/heads/%s"};
+    // The peeled ^{} entry of an annotated tag is its commit.
+    static const char *formats[] = {"%s^{}", "%s"};
     char name[1024];
     for (size_t f = 0; f < sizeof formats / sizeof *formats; f++) {
         snprintf(name, sizeof name, formats[f], ref);

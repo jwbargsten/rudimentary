@@ -1,25 +1,29 @@
 # rudy
 
-Installs files and directories from GitHub and GitLab repositories and URLs into a project, and tracks where each one came from.
+Installs files and directories from git repositories, URLs and local paths into a project, and tracks where each one came from.
 Scala 3 on Scala Native. No checkout, no merging: rudy overwrites a file or leaves it alone.
 
 ```sh
-rudy add github:acme/ui@main registry/button.tsx --to src/components/
-rudy add github:acme/skills review --to .claude/skills/review    # a directory
-rudy add gitlab:group/subgroup/project LICENSE                     # gitlab.com only
-rudy add git+ssh://git@example.com/tools.git@v2 ci --to ci         # any git repository
-rudy add https://example.com/ci.yml --to .github/workflows/ci.yml
+rudy add ui github:acme/ui registry/button.tsx --branch main --to src/components/
+rudy add ui github:acme/ui registry/card.tsx --to src/components/    # one more file for ui
+rudy add review github:acme/skills review --to .claude/skills/review  # a directory
+rudy add license gitlab:group/subgroup/project LICENSE               # gitlab.com only
+rudy add ci git+ssh://git@example.com/tools.git ci --tag v2           # any git repository
+rudy add lint https://example.com/lint.yml --to .github/workflows/
+rudy add scripts ../shared/scripts --to scripts                      # local file or directory
+
 rudy status [--json]
-rudy update [path...] [--force|--keep]
-rudy install            # restore missing files exactly as locked
-rudy diff <path>        # base→local and base→incoming
-rudy resolve <path>     # the file on disk now builds on the incoming version
-rudy remove <path>      # delete the dependency and its files
-rudy eject <path>       # stop tracking, keep the files
+rudy outdated [name...]         # what update would change, writes nothing
+rudy update [name...] [--force|--keep]
+rudy install                    # restore missing files exactly as locked
+rudy diff <name|file>           # base→local and base→incoming
+rudy resolve <name|file>        # the files on disk now build on the incoming version
+rudy remove <name>              # delete the dependency and its files
+rudy eject <name>               # stop tracking, keep the files
 ```
 
-Without `@ref`, a repository follows its default branch. `GITHUB_TOKEN` and `GITLAB_TOKEN` are used if set, each only for its own host.
-Commands that change a project wait for each other.
+A repository follows its default branch, unless `--branch`, `--tag` or `--ref` (a full commit hash or `refs/…`) says otherwise.
+`GITHUB_TOKEN` and `GITLAB_TOKEN` are used if set, each only for its own host. Commands that change a project wait for each other.
 
 `git+` takes https, ssh and file URLs. Only the tip of the branch is fetched, and only the wanted files reach the project, never a `.git`. For ssh, the agent and then
 the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and the host must be in `known_hosts`. Private repositories over
@@ -31,13 +35,24 @@ the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and
 - `rudy.lock`: the exact version and hashes of every file. Commit it.
 - `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted.
 
+A dependency is a named collection of files from one source. It has either `files`, or `to` for the source as a whole:
+
 ```toml
-[[dependency]]
+[dependencies.ui]
 source = "github:acme/ui"
-ref = "main"
-path = "registry/button.tsx"
-to = "src/components/button.tsx"
+branch = "main" # or tag, or ref
+
+[dependencies.ui.files]
+"registry/button.tsx" = "src/components/button.tsx"
+"registry/icons" = "src/icons"
+
+[dependencies.lint]
+source = "https://example.com/lint.yml"
+to = ".github/workflows/lint.yml"
 ```
+
+URLs and local paths have no commits: their version is the content hash. `install` can only restore them from the cache or while the
+source still has the same content.
 
 ## Updates
 
@@ -50,7 +65,8 @@ to = "src/components/button.tsx"
 | deleted | any | keep deleted, report it |
 
 A file that already equals the new upstream version is simply recorded. `--force` always overwrites, `--keep` never does.
-`update` exits with 1 when conflicts remain. To resolve one, edit the file, then run `rudy resolve <path>`.
+`update` exits with 1 when conflicts remain, `outdated` when there is anything to update. To resolve a conflict, edit the file, then run
+`rudy resolve`.
 
 ## Building
 

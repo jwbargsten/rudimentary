@@ -44,21 +44,19 @@ object Git {
     if (git_libgit2_init() < 0) throw UpstreamError("libgit2 failed to start")
   }
 
-  def resolveRef(url: String, ref: String): String =
-    if (ref.matches("[0-9a-f]{40}")) ref
-    else
-      Zone {
-        initialized
-        val out = alloc[CChar](41)
-        rudy_git_resolve(toCString(url), toCString(ref), out) match {
-          case NoRef => throw NotFoundError(s"$url: no branch or tag '$ref' (a commit needs its full hash)")
-          case code  => verifySuccess(url, code)
-        }
-        fromCString(out)
-      }
+  /** `ref` is a full name: HEAD or refs/… */
+  def resolveRef(url: String, ref: String): String = Zone {
+    initialized
+    val out = alloc[CChar](41)
+    rudy_git_resolve(toCString(url), toCString(ref), out) match {
+      case NoRef => throw NotFoundError(s"$url: no $ref")
+      case code  => verifySuccess(url, code)
+    }
+    fromCString(out)
+  }
 
-  /** The regular files of a commit for which `wanted` holds. Symlinks and submodules are left out. */
-  def readFiles(url: String, sha: String, ref: Option[String], wanted: String => Boolean): List[RemoteFile] = {
+  /** The regular files of a commit in the selection. Symlinks and submodules are left out. */
+  def readFiles(url: String, sha: String, ref: Option[String], selection: Selection): List[RemoteFile] = {
     val dir = os.temp.dir(prefix = "rudy-git", deleteOnExit = false)
     try
       Zone {
@@ -67,7 +65,7 @@ object Git {
         try {
           fetchCommit(repo, url, sha, ref)
           val tree = open(url)(git_revparse_single(_, repo, toCString(s"$sha^{tree}")))
-          try readTree(repo, tree, "", url, wanted)
+          try readTree(repo, tree, "", url, selection)
           finally git_tree_free(tree)
         } finally git_repository_free(repo)
       }
@@ -79,12 +77,8 @@ object Git {
     */
   private def fetchCommit(repo: Handle, url: String, sha: String, ref: Option[String])(using Zone): Unit = {
     def fetch(refspec: String, depth: Int): Int = rudy_git_fetch(repo, toCString(url), toCString(refspec), depth)
-    val names = ref.toList.flatMap {
-      case name if name == "HEAD" || name.startsWith("refs/") => List(name)
-      case name                                               => List(s"refs/heads/$name", s"refs/tags/$name")
-    }
     // The ref may have moved since it was resolved, so what counts is whether the commit arrived.
-    val found = (names :+ sha).exists(name => fetch(s"+$name:refs/rudy/wanted", 1) == 0 && hasCommit(repo, sha))
+    val found = (ref.toList :+ sha).distinct.exists(name => fetch(s"+$name:refs/rudy/wanted", 1) == 0 && hasCommit(repo, sha))
     if (!found) {
       List("refs/heads/*", "refs/tags/*").foreach(refs => verifySuccess(url, fetch(s"+$refs:$refs", 0)))
       if (!hasCommit(repo, sha)) throw NotFoundError(s"$url: no commit $sha")
@@ -98,7 +92,7 @@ object Git {
     found
   }
 
-  private def readTree(repo: Handle, tree: Handle, prefix: String, url: String, wanted: String => Boolean): List[RemoteFile] =
+  private def readTree(repo: Handle, tree: Handle, prefix: String, url: String, selection: Selection): List[RemoteFile] =
     (0 until git_tree_entrycount(tree).toInt).toList.flatMap { i =>
       val entry = git_tree_entry_byindex(tree, i.toCSize)
       val path  = prefix + fromCString(git_tree_entry_name(entry))
@@ -106,10 +100,10 @@ object Git {
         case ModeTree =>
           Zone {
             val child = open(url)(git_tree_lookup(_, repo, git_tree_entry_id(entry)))
-            try readTree(repo, child, s"$path/", url, wanted)
+            try readTree(repo, child, s"$path/", url, selection)
             finally git_tree_free(child)
           }
-        case mode @ (ModeFile | ModeExecutable) if wanted(path) =>
+        case mode @ (ModeFile | ModeExecutable) if selection.includes(path) =>
           List(RemoteFile(path, readBlob(repo, entry, url), mode == ModeExecutable))
         case _ => Nil
       }

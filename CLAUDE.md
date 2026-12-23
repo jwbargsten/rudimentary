@@ -11,9 +11,11 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 - `github:` and `gitlab:` fetch tarballs over HTTP. `git+<url>` reads any repository through libgit2: a bare repository in a
   temporary directory, files read from its objects. Never a `.git` or checkout in the project, never the git program (tests use it).
 - Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.
-- Refs are resolved to a commit SHA, URLs to a content hash, before anything is written.
+- Dependencies have names, `[dependencies.<name>]`: a collection of files from one source. `branch`, `tag` and `ref` are separate.
+- Refs are resolved to a commit SHA, URLs and local files to a content hash, before anything is written.
+- rudy.lock has a format `version`. An incompatible change raises it.
 - `install` uses `resolved`, never `requested`.
-- rudy.toml is the user's file: edit it textually and keep comments.
+- rudy.toml is the user's file: edit it textually and keep comments. Every edit is parsed again and must read as intended.
 
 ## Layout (`org.bargsten.rudy`)
 

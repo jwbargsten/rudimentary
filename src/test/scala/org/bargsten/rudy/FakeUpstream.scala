@@ -4,10 +4,11 @@ import sttp.client4.testing.{BackendStub, ResponseStub}
 import sttp.model.StatusCode
 
 /** Serves GitHub refs, tarballs made by the system's tar, and plain URLs. */
-final class FakeUpstream {
+final class FakeUpstream(root: os.Path) {
   private var responses = Map.empty[String, Array[Byte]]
 
   val upstream: Upstream = Upstream(
+    root,
     BackendStub.synchronous.whenAnyRequest.thenRespondF { request =>
       responses.get(request.uri.toString) match {
         case Some(body) => ResponseStub.exact(body)
@@ -22,13 +23,13 @@ final class FakeUpstream {
   def goOffline(): Unit = responses = Map.empty
 
   def push(repo: String, ref: String, sha: String, files: (String, String)*): Unit = {
-    responses += s"https://api.github.com/repos/$repo/commits/$ref"    -> s"""{"sha":"$sha"}""".getBytes
+    responses += s"https://api.github.com/repos/$repo/commits/${ref.replace("/", "%2F")}" -> s"""{"sha":"$sha"}""".getBytes
     responses += s"https://codeload.github.com/$repo/tar.gz/$sha" -> pack(files)
   }
 
   def pushGitLab(project: String, ref: String, sha: String, files: (String, String)*): Unit = {
     val api = s"https://gitlab.com/api/v4/projects/${project.replace("/", "%2F")}/repository"
-    responses += s"$api/commits/$ref"               -> s"""{"id":"$sha"}""".getBytes
+    responses += s"$api/commits/${ref.replace("/", "%2F")}" -> s"""{"id":"$sha"}""".getBytes
     responses += s"$api/archive.tar.gz?sha=$sha" -> pack(files)
   }
 

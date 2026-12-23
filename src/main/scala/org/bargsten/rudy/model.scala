@@ -15,59 +15,97 @@ enum Source {
   case Git(url: String) extends Source, Repository
   case Url(url: String)
 
+  /** A file or directory on this machine, relative to the project or absolute. */
+  case Local(path: String)
+
   override def toString: String = this match {
     case GitHub(owner, repo) => s"github:$owner/$repo"
     case GitLab(project)     => s"gitlab:$project"
     case Git(url)            => s"git+$url"
     case Url(url)            => url
+    case Local(path)         => path
   }
 }
 
 object Source {
   private val GitHubPattern = "github:([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)".r
   private val GitLabPattern = "gitlab:([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)".r
-
-  private val GitPattern = "git\\+((?:https?|ssh|file)://\\S+)".r
-  private val Password   = "[a-z]+://[^/@]*:[^/@]*@.*".r
+  private val GitPattern    = "git\\+((?:https?|ssh|file)://\\S+)".r
+  private val UrlPattern    = "(https?://\\S+)".r
+  private val LocalPattern  = "((?:\\.{1,2}|/|\\./.*|\\.\\./.*|/.*))".r
+  private val Password      = "[a-z]+://[^/@]*:[^/@]*@.*".r
 
   def parse(v: String): Either[DecodeError, Source] = v match {
-    case GitPattern(Password())                                        => Left(DecodeError("a git URL must not contain a password: it would end up in rudy.lock"))
-    case GitPattern(url)                                               => Right(Git(url))
-    case GitHubPattern(owner, repo)                                    => Right(GitHub(owner, repo))
-    case GitLabPattern(project)                                        => Right(GitLab(project))
-    case url if url.startsWith("https://") || url.startsWith("http://") => Right(Url(url))
-    case _ => Left(DecodeError(s"invalid source '$v': expected github:<owner>/<repo>, gitlab:<group>/<project>, git+<https, ssh or file URL> or an http(s) URL"))
-  }
-
-  /** Splits `<repository>@<ref>`. In a git URL the ref follows the path, `git@` before the host is the user. */
-  def parseWithRef(v: String): Either[DecodeError, (Source, Option[String])] = {
-    val host      = v.indexOf("://")
-    val pathStart = if (host < 0) 0 else v.indexOf('/', host + 3)
-    val at        = if (pathStart < 0) -1 else v.indexOf('@', pathStart)
-    if (at < 0 || (host >= 0 && !v.startsWith("git+"))) parse(v).map((_, None))
-    else if (at == v.length - 1) Left(DecodeError(s"empty ref in '$v'"))
-    else parse(v.take(at)).map((_, Some(v.drop(at + 1))))
+    case _ if v.exists(_.isControl) => Left(DecodeError("a source must not contain control characters"))
+    case GitHubPattern(owner, repo) => Right(GitHub(owner, repo))
+    case GitLabPattern(project)     => Right(GitLab(project))
+    case GitPattern(Password())     => Left(DecodeError("a git URL must not contain a password: it would end up in rudy.lock"))
+    case GitPattern(url)            => Right(Git(url))
+    case UrlPattern(url)            => Right(Url(url))
+    case LocalPattern(path)         => Right(Local(path))
+    case _ =>
+      val expected = "github:<owner>/<repo>, gitlab:<group>/<project>, git+<https, ssh or file URL>, an http(s) URL, or a path starting with ./, ../ or /"
+      Left(DecodeError(s"invalid source '$v': expected $expected (branches, tags and refs are given separately)"))
   }
 }
 
-/** What the user asked for: one `[[dependency]]` in rudy.toml. `path` is a file or a directory in the source. */
-final case class Dependency(source: Source, ref: Option[String], path: Option[os.SubPath], to: os.SubPath) {
-  def requested: Option[String] = source match {
-    case _: Repository => Some(ref.getOrElse("HEAD"))
-    case _: Source.Url => None
+/** What to follow in a repository. */
+enum Version {
+  case Default
+  case Branch(name: String)
+  case Tag(name: String)
+  case Ref(ref: String)
+
+  def toRefName: String = this match {
+    case Default      => "HEAD"
+    case Branch(name) => s"refs/heads/$name"
+    case Tag(name)    => s"refs/tags/$name"
+    case Ref(ref)     => ref
   }
 
-  def installs(dest: os.SubPath): Boolean = dest.startsWith(to)
+  /** Key and value in rudy.toml and rudy.lock. */
+  def toField: Option[(String, String)] = this match {
+    case Default      => None
+    case Branch(name) => Some("branch" -> name)
+    case Tag(name)    => Some("tag" -> name)
+    case Ref(ref)     => Some("ref" -> ref)
+  }
+}
 
-  def wants(upstreamPath: String): Boolean = path.forall(p => upstreamPath == p.toString || upstreamPath.startsWith(s"$p/"))
+object Version {
+  val keys: Set[String] = Set("branch", "tag", "ref")
+
+  def isCommit(ref: String): Boolean = ref.matches("[0-9a-f]{40}")
+
+  def of(branch: Option[String], tag: Option[String], ref: Option[String]): Either[DecodeError, Version] =
+    branch.map(Branch(_)).toList ++ tag.map(Tag(_)) ++ ref.map(Ref(_)) match {
+      case Nil => Right(Default)
+      case List(version) if version.toField.exists((_, v) => v.isBlank || v.exists(_.isControl)) =>
+        Left(DecodeError("branch, tag and ref must not be empty"))
+      case List(Ref(v)) if !isCommit(v) && !v.startsWith("refs/") =>
+        Left(DecodeError(s"invalid ref '$v': expected a full commit hash or refs/…, otherwise use branch or tag"))
+      case List(version) => Right(version)
+      case _             => Left(DecodeError("branch, tag and ref exclude each other"))
+    }
+}
+
+/** Installs a file or directory of the source to a destination. An empty `path` means the whole source. */
+final case class Mapping(path: os.SubPath, to: os.SubPath)
+
+/** What the user asked for: a named collection of files from one source, `[dependencies.<name>]` in rudy.toml. */
+final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping]) {
+  def findMapping(dest: os.SubPath): Option[Mapping] = files.find(m => dest.startsWith(m.to))
 }
 
 object Dependency {
-  def of(source: Source, ref: Option[String], path: Option[os.SubPath], to: os.SubPath): Either[DecodeError, Dependency] =
-    source match {
-      case Source.Url(url) if ref.nonEmpty || path.nonEmpty => Left(DecodeError(s"$url: a URL takes neither a ref nor a path"))
-      case _                                                => Right(Dependency(source, ref, path, to))
-    }
+  def of(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Dependency] = source match {
+    case _ if !name.matches("[A-Za-z0-9_-]+") => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
+    case _ if files.isEmpty                   => Left(DecodeError(s"$name: no files"))
+    case _: Source.Url if files.exists(_.path != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'to'"))
+    case _: (Source.Url | Source.Local) if version != Version.Default =>
+      Left(DecodeError(s"$name: only repositories have branches, tags and refs"))
+    case _ => Right(Dependency(name, source, version, files.sortBy(_.path.toString)))
+  }
 }
 
 object ProjectPath {
@@ -80,19 +118,18 @@ object ProjectPath {
         .filter(_.segments.nonEmpty)
         .toRight(DecodeError(s"invalid path '$v': must be relative and must not leave its root"))
 
-  def parseDestination(v: String): Either[DecodeError, os.SubPath] = parse(v).flatMap(verifyCanInstall)
-
-  def verifyCanInstall(dest: os.SubPath): Either[DecodeError, os.SubPath] =
-    Either.cond(!reserved(dest.segments.head), dest, DecodeError(s"cannot install to '$dest': reserved"))
+  def parseDestination(v: String): Either[DecodeError, os.SubPath] =
+    parse(v).filterOrElse(dest => !reserved(dest.segments.head), DecodeError(s"cannot install to '$v': reserved"))
 }
 
 /** A newer upstream version that conflicts with local changes. */
 final case class Incoming(resolved: String, url: String, fetchedAt: Instant, hash: String)
 
 final case class LockedFile(
+    name: String,
     path: os.SubPath,
     source: Source,
-    requested: Option[String],
+    version: Version,
     resolved: String,
     upstream: os.SubPath,
     url: String,
