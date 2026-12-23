@@ -26,7 +26,8 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 
 ## Layout (`org.bargsten.rudy`)
 
-- `Project.scala`: the commands. Fetch and check everything first, then write.
+- `Project.scala`: the commands. Fetch and check everything first, then write. Every command that writes files asks `findBlockedPath` or
+  `findObstacle` before the first one.
 - `UpdateAction.scala`: the decision table, a pure function with exhaustive tests.
 - `Upstream.scala`: fetches a version of a source. `Git.scala` and `src/main/native/rudy_git.c`: all C interop. `Tar.scala`, `Sha256.scala`: pure.
 - `Snippet.scala`: ranges and indentation. `Block.scala`: blocks between markers. Both pure.

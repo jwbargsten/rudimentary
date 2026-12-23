@@ -136,7 +136,7 @@ A file that already equals the new upstream version is simply recorded.
 |---|---|
 | `--overwrite` | in a conflict, take the upstream version. Other local changes stay, deleted files stay deleted |
 | `--reset` | set everything back to upstream: all local changes are lost, deleted files come back |
-| `--keep` | never write over an existing file |
+| `--keep` | never write over an existing file. One that is not tracked yet stays as it is and is tracked as modified |
 
 With `--overwrite`, git takes over: compare with `git diff`, take your lines back with `git checkout -p`, and commit. There is nothing to
 `rudy resolve`. Before anything is written, rudy checks that your version of each conflicting file is committed, and stops if not.
@@ -152,6 +152,10 @@ on_conflict = "keep"
 ```
 
 A dependency that cannot be fetched is skipped and the others are updated, for example when the server is down, answers with a login page, or a branch is gone.
+
+The same happens when something is in the way of a new file: a file with other content, a file where a directory is needed, or a directory with
+files of yours. `add` and `install` then stop before they write anything. Such directories, and files above the path, are never replaced, not
+even with `--force` or `--reset`.
 
 When a file or directory no longer exists upstream, `update` deletes its files here too. Files with local changes stay, but are no longer
 tracked. `--keep` deletes nothing, `--reset` deletes modified files as well. `rudy.toml` stays as it is: an entry with nothing left upstream is

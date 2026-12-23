@@ -466,7 +466,7 @@ class ProjectSuite extends munit.FunSuite {
     // What comes back is installed again. A modified copy stays.
     s.remote.push("acme/ui", Main, "sha3", "stays" -> "2", "a" -> "3", "mine" -> "3")
     val back = s.project.update(List("ui"), UpdateMode.Safe)
-    assertEquals(back.filter(_.problem).map(_.outcome), List("back upstream, your copy kept: compare with rudy diff"))
+    assertEquals(back.filter(_.problem).map(_.outcome), List("already exists with other content, your copy kept: compare with rudy diff"))
     assertEquals(toOutcomes(back) - "mine", Map("a" -> "added", "stays" -> "clean", "dir" -> gone))
     assertEquals((s.read("mine"), s.states()("mine")), ("local", FileState.Modified))
     s.write("rudy.toml", s.read("rudy.toml").replace("  { src = \"dir\", dst = \"dir\" },\n", ""))
@@ -544,8 +544,80 @@ class ProjectSuite extends munit.FunSuite {
     // Files of the user are in the way.
     s.write("d/y/mine", "mine")
     s.remote.push("acme/ui", Main, "sha3", "d/y" -> "3")
-    intercept[ForbiddenError](s.update())
+    assertEquals(s.update(), Map("d" -> "skipped, 'd/y' cannot be written: a directory with other files is there"))
     assertEquals((s.read("d/y/mine"), s.read("d/x")), ("mine", "2"))
+  }
+
+  test("nothing is written over directories, below files, or halfway") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1", "d/b" -> "1", "d/y" -> "1", "o" -> "1")
+    s.write("v", "user")
+    os.makeDir.all(s.root / "dir" / "deep")
+    s.write("dir/deep/p", "user")
+    val occupied = List("v/b", "dir")
+    for (dst <- occupied; force <- List(false, true))
+      intercept[ForbiddenError](
+        s.project.add("n", repo, main, List("a" -> "a", "b" -> dst).map((a, b) => Mapping(os.SubPath(a), os.SubPath(b))), force)
+      )
+    assert(!os.exists(s.root / "a") && !os.exists(s.root / "rudy.lock"))
+
+    // A user's directory in place of a tracked file, and upstream turns a modified file into a directory.
+    s.add("a", repo, main, "a" -> "x/a")
+    s.add("d", repo, main, "d" -> "d")
+    s.add("o", repo, main, "o" -> "o")
+    os.remove(s.root / "x" / "a")
+    os.makeDir.all(s.root / "x" / "a")
+    s.write("x/a/p", "user")
+    s.write("d/y", "local")
+    val before = s.read("rudy.lock")
+    intercept[ForbiddenError](s.project.install())
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "d/b" -> "2", "d/y/z" -> "2", "o" -> "2")
+    val outcomes = s.update()
+    assertEquals(
+      outcomes,
+      Map("x/a" -> "deleted, not restored", "d" -> "skipped, 'd/y/z' cannot be written: 'd/y' is a file", "o" -> "updated")
+    )
+    s.remote.push("acme/ui", Main, "sha3", "a" -> "3", "d/b" -> "3", "d/y/z" -> "3", "o" -> "3")
+    val reset = toOutcomes(s.project.update(List("a", "o"), UpdateMode.Reset))
+    assertEquals(reset, Map("a" -> "skipped, 'x/a' cannot be written: a directory with other files is there", "o" -> "updated"))
+    assertEquals(List("x/a/p", "v", "dir/deep/p", "d/b", "d/y", "o").map(s.read), List("user", "user", "user", "1", "local", "3"))
+    assert(before.contains("sha1") && s.read("rudy.lock").contains("sha1"))
+    // Once the way is free, it goes on.
+    os.remove(s.root / "d" / "y")
+    assertEquals(s.update("d"), Map("d/b" -> "updated", "d/y/z" -> "added", "d/y" -> "deleted, no longer upstream"))
+    // Neither does a file that upstream deletes take a directory with it.
+    s.remote.push("acme/ui", Main, "sha4", "d/b" -> "3", "o" -> "3")
+    assertEquals(s.update("a"), Map("x/a" -> "deleted, no longer upstream"))
+    assertEquals(s.read("x/a/p"), "user")
+  }
+
+  test("a modified file that vanished and comes back holds up only its dependency") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "d/a" -> "1", "d/m" -> "1", "o" -> "1")
+    s.add("d", repo, main, "d" -> "d")
+    s.add("o", repo, main, "o" -> "o")
+    s.write("d/m", "local")
+    s.remote.push("acme/ui", Main, "sha2", "d/a" -> "1", "o" -> "1")
+    s.update()
+    s.remote.push("acme/ui", Main, "sha3", "d/a" -> "3", "d/m" -> "3", "o" -> "3")
+    assert(s.outdated()("d").startsWith("skipped, 'd/m' already exists"))
+    assertEquals(s.update()("o"), "updated")
+    assertEquals((s.read("d/m"), s.read("d/a")), ("local", "1"))
+    val kept = toOutcomes(s.project.update(Nil, UpdateMode.Keep))
+    assertEquals(kept("d/m"), "already exists with other content, your copy kept: compare with rudy diff")
+    assertEquals((s.read("d/m"), s.states()("d/m")), ("local", FileState.Modified))
+    assertEquals(s.update()("d/a"), "updated")
+  }
+
+  test("a file moves below its old path") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "lib" -> "1")
+    s.add("u", repo, main, "lib" -> "lib")
+    s.remote.push("acme/ui", Main, "sha2", "lib/a" -> "1")
+    s.write("rudy.toml", s.read("rudy.toml").replace("\"lib\"", "\"lib/a\""))
+    assertEquals(s.update(), Map("u" -> "skipped, 'lib/a' cannot be written: 'lib' is a file"))
+    os.remove(s.root / "lib")
+    assertEquals(s.update()("lib/a"), "added")
   }
 
   test("an update changes few lines of the lockfile") {

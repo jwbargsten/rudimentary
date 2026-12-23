@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 
+import scala.annotation.tailrec
 import scala.concurrent.duration.Duration
 import scala.concurrent.{Await, ExecutionContext, Future}
 
@@ -17,20 +18,21 @@ object Report {
   def of(file: LockedFile, outcome: String): Report = Report(file.name, Some(file.path), outcome)
 }
 
-/** A file offered by upstream, with its present lock entry if it has one. `returning` marks a file that was gone and comes back, while a
-  * modified copy is still here.
+/** A file offered by upstream, with its present lock entry if it has one. `adopted` marks an untracked file that is already here with other
+  * content and stays: the modified copy of a file that was gone and comes back, or any with `--keep`.
   */
-final private case class Step(latest: LockedFile, remote: RemoteFile, current: Option[LockedFile], returning: Boolean) {
-  def isNew: Boolean = current.isEmpty && !returning
+final private case class Step(latest: LockedFile, remote: RemoteFile, current: Option[LockedFile], adopted: Boolean) {
+  def isNew: Boolean = current.isEmpty && !adopted
 }
 
-/** `gone` files were deleted upstream, `orphaned` ones are no longer in rudy.toml, `upToDate` ones needed no download. `skipped` reports
-  * the dependencies that could not be fetched, their files are among the `unselected`. `stillEmpty` are the `empty` entries that were
-  * known.
+/** `gone` files were deleted upstream, those `deleted` go here too. `orphaned` ones are no longer in rudy.toml, `upToDate` ones needed no
+  * download. `skipped` reports the dependencies that could not be fetched or have something in the way, their files are among the
+  * `unselected`. `stillEmpty` are the `empty` entries that were known.
   */
 final private case class UpdatePlan(
     steps: List[Step],
     gone: List[LockedFile],
+    deleted: List[LockedFile],
     orphaned: List[LockedFile],
     upToDate: List[LockedFile],
     unselected: List[LockedFile],
@@ -72,7 +74,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     }
     val lockfile = loadLockfile()
     val steps = planSteps(dependency, fetchLatest(dependency), lockfile, Lockfile(Nil, Nil), readClock())
-    if (!force) verifyCanCreate(steps, Nil, "--force")
+    verifyNoObstacles(steps.flatMap(findObstacle(_, Nil, Option.unless(force)("--force overwrites it"))))
     val installed = steps.map(s => writeUpstream(s.latest, s.remote))
     saveLockfile(lockfile.copy(files = lockfile.files.filterNot(f => installed.exists(_.target == f.target)) ++ installed))
     os.write.over(manifestPath, edited)
@@ -94,6 +96,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     val lockfile = loadLockfile()
     verifyLockfileCurrent(loadManifest(), lockfile)
     val (missing, present) = lockfile.files.partition(readLocal(_).isEmpty)
+    verifyNoObstacles(missing.flatMap(findBlockedPath(_, Nil)))
     restoreCache(missing.map(f => ("base", f, f.base)))
     missing.foreach(restoreLocal)
     missing.map(f => Report.of(f, "restored")) ++ present.map(f => Report.of(f, findState(f).label))
@@ -102,16 +105,14 @@ final class Project(root: os.Path, upstream: Upstream) {
   def update(names: List[String], mode: UpdateMode): List[Report] = withLock {
     val plan = planUpdate(names, mode)
     val manifest = readManifest()
-    val deleted = plan.gone.filter(isDeletable(_, mode))
-    if (mode != UpdateMode.Reset) verifyCanCreate(plan.steps.filter(_.isNew), deleted, "--reset")
     verifyCommitted(plan.steps, manifest, mode)
     // First, because a renamed file may differ only in case, or take the place of a directory.
-    val gone = plan.gone.map(f => dropGone(f, deleted.contains(f), mode))
+    plan.orphaned.foreach(clearCache)
+    val gone = plan.gone.map(f => dropGone(f, plan.deleted.contains(f), mode))
     val updated = plan.steps.map { step =>
       if (step.isNew) (writeUpstream(step.latest, step.remote), Report.of(step.latest, "added"))
       else updateFile(step, manifest.chooseMode(step.latest.name, mode))
     }
-    plan.orphaned.foreach(clearCache)
     saveLockfile(Lockfile(updated.map(_._1) ++ gone.flatMap(_._1) ++ plan.upToDate ++ plan.unselected, plan.empty))
     updated.map(_._2) ++
       gone.map(_._2) ++
@@ -172,10 +173,40 @@ final class Project(root: os.Path, upstream: Upstream) {
     def planDependency(d: Dependency): Either[DomainError, Option[(Origin, List[Step])]] =
       try
         Right(fetchIfChanged(d, lockfile, mode).map { snapshot =>
-          (Origin(d.source, d.version, snapshot.commit, now), planSteps(d, snapshot, lockfile, lockfile, now))
+          (
+            Origin(d.source, d.version, snapshot.commit, now),
+            planSteps(d, snapshot, lockfile, lockfile, now)
+              .map(s => if (mode == UpdateMode.Keep && isOccupied(s)) s.copy(adopted = true) else s)
+          )
         })
       catch { case e: DomainError => Left(e) }
     val planned = fetchInParallel(dependencies.filter(d => isSelected(d.name)))(planDependency).toList.sortBy(_._1.name)
+
+    // What is skipped deletes nothing either, which may leave something in the way of another dependency.
+    @tailrec
+    def skipBlocked(planned: List[Planned]): UpdatePlan = {
+      val plan = assemblePlan(planned, dependencies, lockfile, isSelected, mode)
+      val waiver = Option.when(mode != UpdateMode.Reset)("--keep keeps it, --reset overwrites it")
+      val written = plan.steps.filter(s => s.isNew || mode == UpdateMode.Reset)
+      val obstacles = written.flatMap(s => findObstacle(s, plan.deleted, waiver).map(s.latest.name -> _)).groupMap(_._1)(_._2)
+      if (obstacles.isEmpty) plan
+      else
+        skipBlocked(planned.map { (d, result) => (d, obstacles.get(d.name).fold(result)(o => Left(ForbiddenError(o.mkString(", "))))) })
+    }
+    skipBlocked(planned)
+  }
+
+  /** What was fetched for a dependency: nothing if it has not changed, or an error. */
+  private type Planned = (Dependency, Either[DomainError, Option[(Origin, List[Step])]])
+
+  private def assemblePlan(
+      planned: List[Planned],
+      dependencies: List[Dependency],
+      lockfile: Lockfile,
+      isSelected: String => Boolean,
+      mode: UpdateMode
+  ): UpdatePlan = {
+    val locked = lockfile.files
     val failed = planned.collect { case (d, Left(e)) => d -> e }
     val chosen = planned.collect { case (d, Right(steps)) => d -> steps }
     val steps = chosen.flatMap(_._2.toList.flatMap(_._2))
@@ -185,7 +216,9 @@ final class Project(root: os.Path, upstream: Upstream) {
       .filterNot(f => offered(f.target))
       .partition(f => isSelected(f.name) && !failed.exists((d, _) => d.name == f.name || d.findMapping(f).nonEmpty))
     val (tracked, orphaned) = selected.partition(f => dependencies.exists(d => d.name == f.name && d.findMapping(f).nonEmpty))
-    val (gone, upToDate) = tracked.partition(f => chosen.exists((d, steps) => d.name == f.name && steps.nonEmpty))
+    val (vanished, upToDate) = tracked.partition(f => chosen.exists((d, steps) => d.name == f.name && steps.nonEmpty))
+    // On a disk that ignores case, an adopted copy may be the vanished file under its new name.
+    val gone = vanished.filterNot(f => steps.exists(s => s.adopted && isSameFile(root / f.path, root / s.latest.path)))
     // Damaged markers must show before the first file is written.
     (steps.map(_.latest) ++ upToDate ++ gone).foreach(readLocal)
     val skipped = failed.map((d, e) => Report(d.name, None, s"skipped, ${e.msg}", problem = true))
@@ -204,11 +237,11 @@ final class Project(root: os.Path, upstream: Upstream) {
         d.name == e.name && d.wasEmpty(e.mapping, lockfile)
       )
     }
-    UpdatePlan(steps, gone, orphaned, upToDate, others, skipped, empty ++ known, stillEmpty)
+    UpdatePlan(steps, gone, gone.filter(isDeletable(_, mode)), orphaned, upToDate, others, skipped, empty ++ known, stillEmpty)
   }
 
   private def decide(step: Step, mode: UpdateMode): UpdateAction = {
-    // The base of a returning file is no longer known, so its copy counts as modified.
+    // The base of an adopted file is no longer known, so its copy counts as modified.
     val base = step.current.fold("")(_.base.hash)
     UpdateAction.decide(base, hashLocal(step.current.getOrElse(step.latest)), step.latest.base.hash, mode)
   }
@@ -228,7 +261,7 @@ final class Project(root: os.Path, upstream: Upstream) {
       case (UpdateAction.Nothing, _)                              => (adoptBase(latest, step.remote), "clean")
       case (UpdateAction.KeepDeleted, _)                          => (adoptBase(latest, step.remote), "deleted, not restored")
       case (UpdateAction.KeepLocal | UpdateAction.Conflict, None) =>
-        (adoptBase(latest, step.remote), "back upstream, your copy kept: compare with rudy diff")
+        (adoptBase(latest, step.remote), "already exists with other content, your copy kept: compare with rudy diff")
       case (UpdateAction.KeepLocal, Some(current)) if latest.base.hash == current.base.hash =>
         (adoptBase(latest, step.remote), "modified, no upstream change")
       case (UpdateAction.KeepLocal, Some(current)) => (current.copy(name = latest.name), "kept, upstream changed")
@@ -399,7 +432,7 @@ final class Project(root: os.Path, upstream: Upstream) {
       val file = LockedFile(dependency.name, dest, version, None)
       val current = lockfile.files.find(_.target == file.target)
       val latest = file.copy(base = version.copy(origin = keepFetchTime(origin, dependency.name, Some(remote.hash), lockfile)))
-      Step(latest, remote, current, returning = current.isEmpty && dependency.wasEmpty(mapping, known) && readLocal(file).nonEmpty)
+      Step(latest, remote, current, adopted = current.isEmpty && dependency.wasEmpty(mapping, known) && readLocal(file).nonEmpty)
     }
 
   /** The same version keeps its time, so that an update without changes leaves the lockfile as it is. Without commits, `hash` tells. */
@@ -447,21 +480,44 @@ final class Project(root: os.Path, upstream: Upstream) {
       )
   }
 
-  /** `deleted` are the files that make room before the new ones are written. */
-  private def verifyCanCreate(steps: List[Step], deleted: List[LockedFile], option: String): Unit = {
-    val makingRoom = deleted.filterNot(_.isBlock).map(f => root / f.path).filter(os.exists)
-    def isFree(step: Step): Boolean = {
-      val path = root / step.latest.path
-      if (os.isDir(path)) os.walk(path).filterNot(os.isDir(_)).forall(makingRoom.contains)
-      else
-        // An empty pair of markers shows where the user wants the block.
-        readLocal(step.latest).forall(c => toHash(c) == step.remote.hash || (step.latest.isBlock && c.isEmpty)) ||
-        // On a disk that ignores case, the old file answers to the new name.
-        makingRoom.exists(old => Files.isSameFile(old.toNIO, path.toNIO))
-    }
-    val existing = steps.filterNot(isFree).map(_.latest.path)
-    if (existing.nonEmpty) throw ForbiddenError(s"already exists with other content: ${existing.mkString(", ")} ($option overwrites)")
+  /** What keeps a file from being written, before anything is. `deleted` are the files that make room first. A `waiver` is the option that
+    * allows to replace other content. Without one, that is already allowed.
+    */
+  private def findObstacle(step: Step, deleted: List[LockedFile], waiver: Option[String]): Option[String] =
+    findBlockedPath(step.latest, deleted).orElse(
+      waiver.filter(_ => step.isNew && isOccupied(step) && !isDeleted(root / step.latest.path, deleted)).map { w =>
+        s"'${step.latest.path}' already exists with other content ($w)"
+      }
+    )
+
+  /** A file above the path, or a directory in its place, is never replaced. Empty directories are left over from deleted files. */
+  private def findBlockedPath(file: LockedFile, deleted: List[LockedFile]): Option[String] = {
+    val path = root / file.path
+    val parents = (1 until file.path.segments.size).map(n => root / file.path.segments.take(n))
+    def isInTheWay(p: os.Path): Boolean = !os.isDir(p) && !isDeleted(p, deleted)
+    parents
+      .find(p => os.exists(p) && isInTheWay(p))
+      .map(p => s"'${file.path}' cannot be written: '${p.relativeTo(root)}' is a file")
+      .orElse(
+        Option.when(os.isDir(path) && os.walk(path).exists(isInTheWay))(
+          s"'${file.path}' cannot be written: a directory with other files is there"
+        )
+      )
   }
+
+  private def verifyNoObstacles(obstacles: List[String]): Unit =
+    if (obstacles.nonEmpty) throw ForbiddenError(obstacles.mkString(", "))
+
+  /** An untracked file or block with other content is here. An empty pair of markers shows where the user wants the block. */
+  private def isOccupied(step: Step): Boolean =
+    step.current.isEmpty && readLocal(step.latest).exists(c => toHash(c) != step.remote.hash && !(step.latest.isBlock && c.isEmpty))
+
+  private def isDeleted(path: os.Path, deleted: List[LockedFile]): Boolean =
+    deleted.exists(f => !f.isBlock && isSameFile(root / f.path, path))
+
+  /** On a disk that ignores case, a file answers to other names too. */
+  private def isSameFile(a: os.Path, b: os.Path): Boolean =
+    a == b || (os.exists(a) && os.exists(b) && Files.isSameFile(a.toNIO, b.toNIO))
 
   private def verifyLockfileCurrent(dependencies: List[Dependency], lockfile: Lockfile): Unit = {
     val changed = dependencies.filterNot(_.isLockedIn(lockfile)).map(_.name)
@@ -489,20 +545,20 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private def editLocal(file: LockedFile)(edit: String => String): Unit = {
     val path = root / file.path
-    val text = if (os.exists(path)) Snippet.decode(os.read.bytes(path), file.path.toString) else ""
+    val text = if (os.isFile(path)) Snippet.decode(os.read.bytes(path), file.path.toString) else ""
     val edited = edit(text)
-    if (edited != text) os.write.over(path, edited, createFolders = true)
+    if (edited != text) writeFile(path, RemoteFile(path.last, edited.getBytes("UTF-8"), executable = false))
   }
 
   private def restoreLocal(file: LockedFile): Unit = {
     val base = findCached("base", file)
     if (file.isBlock) writeBlock(file, os.read.bytes(base))
-    else os.copy.over(base, root / file.path, createFolders = true)
+    else writeFile(root / file.path, RemoteFile(base.last, os.read.bytes(base), base.toIO.canExecute))
   }
 
   /** A file with nothing left but the block goes with it. */
   private def deleteLocal(file: LockedFile): Unit =
-    if (!file.isBlock) os.remove(root / file.path, checkExists = false)
+    if (!file.isBlock) { if (os.isFile(root / file.path)) os.remove(root / file.path) }
     else if (readLocal(file).nonEmpty) {
       editLocal(file)(Block.remove(_, file.name, file.path))
       if (os.read(root / file.path).isBlank) os.remove(root / file.path)

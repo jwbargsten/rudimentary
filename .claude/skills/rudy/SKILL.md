@@ -45,6 +45,7 @@ Done when `rudy status` shows the new files as `clean`. Commit `rudy.toml` and `
 1. `rudy outdated` shows what would change and writes nothing. Exit code 1 means there is something to update.
 2. `rudy update`, or `rudy update <name>…`. Exit code 1 means conflicts or skipped dependencies: read the output, it names each one.
 3. Resolve every conflict as below. For `skipped`, fix the cause it states, usually a wrong path, branch or missing access.
+   When a file is in the way, move it, or use `--keep` to keep it as a modified copy.
 
 Done when `rudy status` shows no `conflict` and every skipped dependency is fixed or reported to the user. Files deleted upstream are deleted
 here too, so check what used them.
