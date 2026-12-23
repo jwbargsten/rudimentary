@@ -1,11 +1,31 @@
-run:
-	scala-cli run . --main-class main
+.PHONY: help dev lint fmt test build clean dist
+.DEFAULT_GOAL := help
 
-graal:
-	scala-cli --power package --native-image . --main-class main -o migrate -- \
-		--no-fallback \
-		-march=native \
-		-R:MaxHeapSize=256m
+SCALA_CLI := scala-cli --power
 
-fmt:
-	scala-cli format
+help: ## this help
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9._-]+:.*?## / {printf "\033[1m\033[36m%-38s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+dev: ## build an unoptimised binary, target/rudy
+	mkdir -p target
+	$(SCALA_CLI) package . -o target/rudy -f < /dev/null
+
+lint: ## check formatting
+	$(SCALA_CLI) fmt --check . < /dev/null
+
+fmt: ## format the sources
+	$(SCALA_CLI) fmt . < /dev/null
+
+test: ## run the tests on Scala Native
+	$(SCALA_CLI) test . < /dev/null
+
+build: ## compile
+	$(SCALA_CLI) compile . < /dev/null
+
+clean: ## delete build output
+	$(SCALA_CLI) clean . < /dev/null
+	rm -rf target dist
+
+dist: lint test ## build the optimised binary, dist/rudy
+	mkdir -p dist
+	$(SCALA_CLI) package . --native-mode release-fast -o dist/rudy -f < /dev/null

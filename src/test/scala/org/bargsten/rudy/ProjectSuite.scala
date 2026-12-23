@@ -1,0 +1,283 @@
+package org.bargsten.rudy
+
+import error.{ForbiddenError, NotFoundError, UpstreamError}
+
+class ProjectSuite extends munit.FunSuite {
+  private val repo = Source.GitHub("acme", "ui")
+  private val main = Version.Branch("main")
+  private val Main = "refs/heads/main"
+
+  final private class Setup {
+    private val base: os.Path = os.temp.dir()
+    val root: os.Path = base / "project"
+    val shared: os.Path = base / "shared"
+    os.makeDir(root)
+    val remote: FakeUpstream = FakeUpstream(root)
+    val project: Project = Project(root, remote.upstream)
+
+    def read(path: String): String = os.read(root / os.SubPath(path))
+    def write(path: String, content: String): Unit = os.write.over(root / os.SubPath(path), content)
+    def add(name: String, source: Source, version: Version, files: (String, String)*): List[Report] =
+      project.add(
+        name,
+        source,
+        version,
+        files.toList.map((path, to) => Mapping(if (path.isEmpty) os.sub else os.SubPath(path), os.SubPath(to))),
+        force = false
+      )
+    def update(names: String*): Map[String, String] = toOutcomes(project.update(names.toList, UpdateMode.Safe))
+    def outdated(): Map[String, String] = toOutcomes(project.findOutdated(Nil))
+    def states(): Map[String, FileState] = project.readStatus().files.map(f => f.file.path.toString -> f.state).toMap
+  }
+
+  private def toOutcomes(reports: List[Report]): Map[String, String] =
+    reports.map(r => r.path.fold(r.name)(_.toString) -> r.outcome).toMap
+
+  test("add, lose files, install the locked version") {
+    val s = Setup()
+    val longName = "deep/" + "directory/" * 15 + "x" * 120 + ".txt"
+    s.remote.push("acme/ui", Main, "sha1", "lib/a.txt" -> "a1", "lib/run.sh" -> "run", s"lib/$longName" -> "long", "libs" -> "no")
+    s.remote.serveUrl("https://example.com/c.yml", "c1")
+
+    s.add("lib", repo, main, "lib" -> "vendor/lib")
+    s.add("ci", Source.Url("https://example.com/c.yml"), Version.Default, "" -> "ci/c.yml")
+    assertEquals(s.states().keySet, Set("vendor/lib/a.txt", "vendor/lib/run.sh", s"vendor/lib/$longName", "ci/c.yml"))
+    assert((s.root / os.SubPath("vendor/lib/run.sh")).toIO.canExecute)
+
+    s.remote.push("acme/ui", Main, "sha2", "lib/a.txt" -> "a2")
+    os.remove.all(s.root / "vendor")
+    os.remove.all(s.root / ".rudy")
+    s.write("ci/c.yml", "mine")
+    val outcomes = toOutcomes(s.project.install())
+    assertEquals(outcomes("vendor/lib/a.txt"), "restored")
+    assertEquals(outcomes("ci/c.yml"), "modified")
+    assertEquals(s.read("vendor/lib/a.txt"), "a1")
+    assertEquals(s.read(s"vendor/lib/$longName"), "long")
+    assert((s.root / os.SubPath("vendor/lib/run.sh")).toIO.canExecute)
+
+    os.remove(s.root / "ci" / "c.yml")
+    os.remove.all(s.root / ".rudy")
+    s.remote.serveUrl("https://example.com/c.yml", "c2")
+    intercept[UpstreamError](s.project.install())
+    assert(!os.exists(s.root / "ci" / "c.yml"))
+  }
+
+  test("update through a conflict to its resolution") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "d/clean" -> "1", "d/mine" -> "1", "d/both" -> "1", "d/deleted" -> "1", "d/gone" -> "1")
+    s.add("d", repo, main, "d" -> "d")
+    s.write("d/mine", "local")
+    s.write("d/both", "local")
+    os.remove(s.root / "d" / "deleted")
+    assertEquals(s.outdated(), Map.empty)
+
+    s.remote.push("acme/ui", Main, "sha2", "d/clean" -> "2", "d/mine" -> "1", "d/both" -> "2", "d/deleted" -> "2", "d/new" -> "2")
+    val lock = s.read("rudy.lock")
+    assertEquals(
+      s.outdated(),
+      Map(
+        "d/clean" -> "outdated, sha1 → sha2",
+        "d/both" -> "outdated and modified, sha1 → sha2",
+        "d/deleted" -> "outdated and deleted, sha1 → sha2",
+        "d/gone" -> "deleted upstream",
+        "d/new" -> "new"
+      )
+    )
+    assertEquals((s.read("rudy.lock"), s.read("d/clean")), (lock, "1"))
+    assertEquals(
+      s.update(),
+      Map(
+        "d/clean" -> "updated",
+        "d/mine" -> "modified, no upstream change",
+        "d/both" -> "conflict",
+        "d/deleted" -> "deleted, not restored",
+        "d/gone" -> "deleted upstream, file kept",
+        "d/new" -> "added"
+      )
+    )
+    assertEquals((s.read("d/clean"), s.read("d/both"), s.read("d/gone")), ("2", "local", "1"))
+    assertEquals(s.update()("d/both"), "conflict")
+
+    val status = s.project.readStatus().files.find(_.file.path == os.SubPath("d/both")).get
+    assertEquals(status.state, FileState.Conflict)
+    assertEquals((status.base.map(os.read), status.incoming.map(os.read)), (Some("1"), Some("2")))
+
+    os.remove.all(s.root / ".rudy")
+    val diff = s.project.diff("d/both")
+    assert(diff.contains("+local") && diff.contains("+2"), diff)
+    assertEquals(s.project.diff("d").linesIterator.count(_.startsWith("+++")), 4)
+
+    s.write("d/both", "merged")
+    s.project.resolve("d")
+    intercept[NotFoundError](s.project.resolve("d/both"))
+    assertEquals(s.states()("d/both"), FileState.Modified)
+    assertEquals(s.update()("d/both"), "modified, no upstream change")
+
+    s.remote.push("acme/ui", Main, "sha3", "d/both" -> "3")
+    assertEquals(toOutcomes(s.project.update(List("d"), UpdateMode.Keep))("d/both"), "kept, upstream changed")
+    assertEquals(s.read("d/both"), "merged")
+    assertEquals(toOutcomes(s.project.update(List("d"), UpdateMode.Force))("d/both"), "updated")
+    assertEquals((s.read("d/both"), s.states()("d/both")), ("3", FileState.Clean))
+  }
+
+  test("nothing is overwritten or deleted by accident") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1")
+    s.write("a", "precious")
+    intercept[ForbiddenError](s.add("a", repo, main, "a" -> "a"))
+    assertEquals((s.read("a"), os.exists(s.root / "rudy.toml")), ("precious", false))
+
+    s.add("b", repo, main, "b" -> "b")
+    s.write("b", "local")
+    intercept[ForbiddenError](s.project.remove("b", force = false))
+    s.project.eject("b")
+    assertEquals((s.read("b"), s.states(), s.read("rudy.toml")), ("local", Map.empty, ""))
+
+    s.write("b", "1")
+    s.add("b", repo, main, "b" -> "b")
+    s.project.remove("b", force = false)
+    assert(!os.exists(s.root / "b"))
+  }
+
+  test("a name collects files, and limits update to them") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1", "c" -> "1")
+    s.add("ui", repo, main, "a" -> "a")
+    s.add("ui", repo, Version.Default, "b" -> "b")
+    s.add("other", repo, main, "c" -> "c")
+    assertEquals(s.project.readStatus().files.map(f => f.file.name -> f.file.version).toSet, Set("ui" -> main, "other" -> main))
+    intercept[ForbiddenError](s.add("ui", repo, Version.Tag("v1"), "c" -> "d"))
+    intercept[ForbiddenError](s.add("ui", Source.GitHub("acme", "x"), main, "c" -> "d"))
+
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "b" -> "2", "c" -> "2")
+    assertEquals(s.update("ui"), Map("a" -> "updated", "b" -> "updated"))
+    assertEquals(s.read("c"), "1")
+    intercept[NotFoundError](s.update("nope"))
+  }
+
+  test("a hand-edited manifest is applied by update, not by install") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1")
+    s.remote.push("acme/ui", "refs/tags/v2", "sha2", "a" -> "2", "b" -> "2")
+    s.add("a", repo, main, "a" -> "a")
+    s.write("rudy.toml", s.read("rudy.toml").replace("branch = \"main\"", "tag = \"v2\"") + "\"b\" = \"b\"\n")
+    intercept[ForbiddenError](s.project.install())
+    assertEquals(s.update(), Map("a" -> "updated", "b" -> "added"))
+
+    s.write("rudy.toml", s.read("rudy.toml").replace("dependencies.a", "dependencies.renamed"))
+    intercept[ForbiddenError](s.project.install())
+    assertEquals(s.update(), Map("a" -> "clean", "b" -> "clean"))
+    assertEquals(s.project.readStatus().files.map(_.file.name).distinct, List("renamed"))
+
+    s.write("rudy.toml", "")
+    assertEquals(s.update()("a"), "no longer in rudy.toml, file kept")
+    assertEquals((s.read("a"), s.states()), ("2", Map.empty))
+  }
+
+  test("an update without changes leaves the lockfile as it is") {
+    val s = Setup()
+    s.remote.serveUrl("https://example.com/a", "1")
+    s.remote.serveUrl("https://example.com/b", "1")
+    s.add("a", Source.Url("https://example.com/a"), Version.Default, "" -> "a")
+    s.add("b", Source.Url("https://example.com/b"), Version.Default, "" -> "b")
+    s.write("b", "local")
+    s.remote.serveUrl("https://example.com/b", "2")
+    s.update()
+    val old = "2020-01-01T00:00:00Z"
+    val lock = s.read("rudy.lock").replaceAll("fetched_at = [^ ,\n]+", s"fetched_at = $old")
+    s.write("rudy.lock", lock)
+    assertEquals(s.update(), Map("a" -> "clean", "b" -> "conflict"))
+    assertEquals(s.read("rudy.lock"), lock)
+
+    s.remote.serveUrl("https://example.com/a", "2")
+    s.update("a")
+    assert(s.project.readStatus().files.find(_.file.name == "a").get.file.fetchedAt.toString > old)
+  }
+
+  test("local directories and files") {
+    val s = Setup()
+    os.write(s.shared / "ci" / "run.sh", "1", createFolders = true)
+    os.write(s.shared / "ci" / ".git" / "config", "no", createFolders = true)
+    os.write(s.shared / "one.txt", "1")
+    os.symlink(s.shared / "ci" / "link", s.shared / "one.txt")
+    (s.shared / "ci" / "run.sh").toIO.setExecutable(true)
+    s.add("ci", Source.Local("../shared"), Version.Default, "ci" -> "ci")
+    s.add("one", Source.Local("../shared/one.txt"), Version.Default, "" -> "docs/one.txt")
+    intercept[NotFoundError](s.add("x", Source.Local("../nope"), Version.Default, "" -> "x"))
+    intercept[NotFoundError](s.add("x", Source.Local("../shared/one.txt"), Version.Default, "one.txt" -> "x"))
+    assertEquals(s.states(), Map("ci/run.sh" -> FileState.Clean, "docs/one.txt" -> FileState.Clean))
+    assert((s.root / "ci" / "run.sh").toIO.canExecute)
+
+    os.write.over(s.shared / "ci" / "run.sh", "2")
+    assertEquals(s.outdated().keySet, Set("ci/run.sh"))
+    assertEquals(s.update(), Map("ci/run.sh" -> "updated", "docs/one.txt" -> "clean"))
+    os.remove(s.root / "ci" / "run.sh")
+    os.remove.all(s.shared)
+    assertEquals(toOutcomes(s.project.install())("ci/run.sh"), "restored")
+  }
+
+  test("GitLab projects in nested groups") {
+    val s = Setup()
+    val source = Source.parse("gitlab:acme/web/ui").toTry.get
+    s.remote.pushGitLab("acme/web/ui", "HEAD", "sha1", "a" -> "1")
+    s.add("a", source, Version.Default, "a" -> "a")
+    s.remote.pushGitLab("acme/web/ui", "HEAD", "sha2", "a" -> "2")
+    assertEquals(s.update(), Map("a" -> "updated"))
+    assertEquals(s.read("a"), "2")
+  }
+
+  test("any git repository, without a checkout") {
+    val s = Setup()
+    val origin = os.temp.dir()
+    def git(args: String*): String =
+      os.proc("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", args)
+        .call(cwd = origin, stderr = os.Pipe)
+        .out
+        .trim()
+    def commit(files: (String, String)*): String = {
+      files.foreach((path, content) => os.write.over(origin / os.SubPath(path), content, createFolders = true))
+      (origin / "lib" / "run.sh").toIO.setExecutable(true)
+      git("add", ".")
+      git("commit", "-q", "-m", "x")
+      git("rev-parse", "HEAD")
+    }
+    git("init", "-q", "-b", "main")
+    val first = commit("lib/a" -> "1", "lib/deep/run.sh" -> "", "lib/run.sh" -> "run", "other" -> "no")
+    git("tag", "-a", "same", "-m", "x")
+    git("branch", "same")
+    val source = Source.parse(s"git+file://$origin").toTry.get
+
+    s.add("lib", source, Version.Default, "lib" -> "lib")
+    s.add("tag", source, Version.Tag("same"), "lib/a" -> "tag")
+    s.add("branch", source, Version.Branch("same"), "lib/a" -> "branch")
+    s.add("commit", source, Version.Ref(first), "lib/a" -> "commit")
+    intercept[NotFoundError](s.add("x", source, Version.Branch("nope"), "lib" -> "x"))
+    intercept[NotFoundError](s.add("x", source, Version.Default, "nofile" -> "x"))
+    assertEquals(
+      os.walk(s.root / "lib").filter(os.isFile).map(_.relativeTo(s.root).toString).toSet,
+      Set("lib/a", "lib/deep/run.sh", "lib/run.sh")
+    )
+    assert((s.root / "lib" / "run.sh").toIO.canExecute && !(s.root / "lib" / "a").toIO.canExecute)
+    assert(!os.walk(s.root).exists(_.last == ".git"))
+    assertEquals(s.project.readStatus().files.map(_.file.resolved).toSet, Set(first))
+
+    commit("lib/a" -> "2")
+    git("branch", "-f", "same")
+    os.remove.all(s.root / ".rudy")
+    os.remove(s.root / "lib" / "a")
+    s.project.install()
+    assertEquals(s.read("lib/a"), "1")
+    s.update()
+    assertEquals((s.read("lib/a"), s.read("tag"), s.read("branch"), s.read("commit")), ("2", "1", "2", "1"))
+  }
+
+  test("an unreachable upstream leaves everything as it was") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1")
+    s.add("a", repo, main, "a" -> "a")
+    val lock = s.read("rudy.lock")
+    s.remote.goOffline()
+    intercept[NotFoundError](s.update())
+    assertEquals((s.read("a"), s.read("rudy.lock")), ("1", lock))
+  }
+}

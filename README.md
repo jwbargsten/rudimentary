@@ -1,0 +1,74 @@
+# rudy
+
+Installs files and directories from git repositories, URLs and local paths into a project, and tracks where each one came from.
+Scala 3 on Scala Native. No checkout, no merging: rudy overwrites a file or leaves it alone.
+
+```sh
+rudy add ui github:acme/ui registry/button.tsx --branch main --to src/components/
+rudy add ui github:acme/ui registry/card.tsx --to src/components/    # one more file for ui
+rudy add review github:acme/skills review --to .claude/skills/review  # a directory
+rudy add license gitlab:group/subgroup/project LICENSE               # gitlab.com only
+rudy add ci git+ssh://git@example.com/tools.git ci --tag v2           # any git repository
+rudy add lint https://example.com/lint.yml --to .github/workflows/
+rudy add scripts ../shared/scripts --to scripts                      # local file or directory
+
+rudy status [--json]
+rudy outdated [name...]         # what update would change, writes nothing
+rudy update [name...] [--force|--keep]
+rudy install                    # restore missing files exactly as locked
+rudy diff <name|file>           # base→local and base→incoming
+rudy resolve <name|file>        # the files on disk now build on the incoming version
+rudy remove <name>              # delete the dependency and its files
+rudy eject <name>               # stop tracking, keep the files
+```
+
+A repository follows its default branch, unless `--branch`, `--tag` or `--ref` (a full commit hash or `refs/…`) says otherwise.
+`GITHUB_TOKEN` and `GITLAB_TOKEN` are used if set, each only for its own host. Commands that change a project wait for each other.
+
+`git+` takes https, ssh and file URLs. Only the tip of the branch is fetched, and only the wanted files reach the project, never a `.git`. For ssh, the agent and then
+the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and the host must be in `known_hosts`. Private repositories over
+`git+https` are not supported. Symlinks and submodules are skipped, and Git LFS files arrive as pointers.
+
+## Files
+
+- `rudy.toml`: what you asked for. Edit it freely, then run `rudy update`.
+- `rudy.lock`: the exact version and hashes of every file. Commit it.
+- `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted.
+
+A dependency is a named collection of files from one source. It has either `files`, or `to` for the source as a whole:
+
+```toml
+[dependencies.ui]
+source = "github:acme/ui"
+branch = "main" # or tag, or ref
+
+[dependencies.ui.files]
+"registry/button.tsx" = "src/components/button.tsx"
+"registry/icons" = "src/icons"
+
+[dependencies.lint]
+source = "https://example.com/lint.yml"
+to = ".github/workflows/lint.yml"
+```
+
+URLs and local paths have no commits: their version is the content hash. `install` can only restore them from the cache or while the
+source still has the same content.
+
+## Updates
+
+| Local vs base | Upstream vs base | Action |
+|---|---|---|
+| unchanged | unchanged | nothing |
+| unchanged | changed | overwrite |
+| changed | unchanged | keep local |
+| changed | changed | conflict: the file stays, the new version goes to `.rudy/incoming/` |
+| deleted | any | keep deleted, report it |
+
+A file that already equals the new upstream version is simply recorded. `--force` always overwrites, `--keep` never does.
+`update` exits with 1 when conflicts remain, `outdated` when there is anything to update. To resolve a conflict, edit the file, then run
+`rudy resolve`.
+
+## Building
+
+Needs scala-cli, clang, libcurl, zlib, libidn2 and libgit2 1.7 or newer (`brew install libidn2 libgit2`). `make help` lists the targets.
+`rudy diff` calls the system's `diff`.
