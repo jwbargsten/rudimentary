@@ -69,7 +69,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     val sameVersion = wanted.version == Version.Default || wanted.version == existing.version
     if (existing.source != wanted.source || !sameVersion)
       throw ForbiddenError(s"'${existing.name}' already exists with another source or version: ${existing.source}")
-    if ((existing.files ++ wanted.files).exists(_.path == os.sub))
+    if ((existing.files ++ wanted.files).exists(_.src == os.sub))
       throw ForbiddenError(s"'${existing.name}' already exists, and only files or directories can be added to it")
     wanted.copy(version = existing.version)
   }
@@ -260,7 +260,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def fetchRepo(dependency: Dependency, repo: Repository, sha: String): Snapshot =
     upstream.downloadRepo(repo, sha, Some(dependency.version), selectPaths(dependency))
 
-  private def selectPaths(dependency: Dependency): Selection = Selection(dependency.files.map(_.path))
+  private def selectPaths(dependency: Dependency): Selection = Selection(dependency.files.map(_.src))
 
   /** None when all files of the dependency are already locked at the latest commit. */
   private def fetchIfChanged(dependency: Dependency, locked: List[LockedFile], mode: UpdateMode): Option[Snapshot] =
@@ -269,14 +269,14 @@ final class Project(root: os.Path, upstream: Upstream) {
         val sha = upstream.resolveVersion(repo, dependency.version)
         def isLatest(f: LockedFile): Boolean =
           f.source == repo && f.version == dependency.version && f.resolved == sha && f.incoming.isEmpty &&
-            dependency.findMapping(f.path).exists(m => f.upstream == m.path / f.path.relativeTo(m.to))
+            dependency.findMapping(f.path).exists(m => f.upstream == m.src / f.path.relativeTo(m.dst))
         val current = hasAllMappings(dependency, locked) && locked.forall(isLatest)
         Option.when(!current)(fetchRepo(dependency, repo, sha))
       case _ => Some(fetchLatest(dependency))
     }
 
   private def hasAllMappings(dependency: Dependency, locked: List[LockedFile]): Boolean =
-    dependency.files.forall(m => locked.exists(_.path.startsWith(m.to)))
+    dependency.files.forall(m => locked.exists(_.path.startsWith(m.dst)))
 
   private def fetchInParallel[K, V](keys: List[K])(fetch: K => V): Map[K, V] = {
     val pool = Executors.newFixedThreadPool(ParallelDownloads)
@@ -294,12 +294,12 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private def selectFiles(dependency: Dependency, snapshot: Snapshot): List[(os.SubPath, RemoteFile)] =
     dependency.files.flatMap { mapping =>
-      val files = snapshot.files.filter(f => Selection(List(mapping.path)).includes(f.path))
-      if (files.isEmpty || (snapshot.isFile && mapping.path != os.sub))
-        throw NotFoundError(s"${dependency.source}: no file or directory '${mapping.path}'${snapshot.commit.fold("")(c => s" at $c")}")
+      val files = snapshot.files.filter(f => Selection(List(mapping.src)).includes(f.path))
+      if (files.isEmpty || (snapshot.isFile && mapping.src != os.sub))
+        throw NotFoundError(s"${dependency.source}: no file or directory '${mapping.src}'${snapshot.commit.fold("")(c => s" at $c")}")
       files.map { f =>
-        val inside = f.path.stripPrefix(mapping.path.toString).stripPrefix("/")
-        val dest = if (snapshot.isFile || inside.isEmpty) mapping.to.toString else s"${mapping.to}/$inside"
+        val inside = f.path.stripPrefix(mapping.src.toString).stripPrefix("/")
+        val dest = if (snapshot.isFile || inside.isEmpty) mapping.dst.toString else s"${mapping.dst}/$inside"
         (ProjectPath.parseDestination(dest).toTry.get, f)
       }
     }

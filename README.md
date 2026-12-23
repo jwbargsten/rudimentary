@@ -4,13 +4,13 @@ Installs files and directories from git repositories, URLs and local paths into 
 Scala 3 on Scala Native. No checkout, no merging: rudy overwrites a file or leaves it alone.
 
 ```sh
-rudy add ui github:acme/ui registry/button.tsx --branch main --to src/components/
-rudy add ui github:acme/ui registry/card.tsx --to src/components/    # one more file for ui
-rudy add review github:acme/skills review --to .claude/skills/review  # a directory
-rudy add license gitlab:group/subgroup/project LICENSE               # gitlab.com only
+rudy add ui github:acme/ui registry/button.tsx --branch main --dst src/components/
+rudy add ui github:acme/ui registry/card.tsx --dst src/components/    # one more file for ui
+rudy add review github:acme/skills review --dst .claude/skills/review # a directory
+rudy add license gitlab:group/subgroup/project LICENSE                # gitlab.com only
 rudy add ci git+ssh://git@example.com/tools.git ci --tag v2           # any git repository
-rudy add lint https://example.com/lint.yml --to .github/workflows/
-rudy add scripts ../shared/scripts --to scripts                      # local file or directory
+rudy add lint https://example.com/lint.yml --dst .github/workflows/
+rudy add scripts ../shared/scripts --dst scripts                      # local file or directory
 
 rudy status [--json]
 rudy outdated [name...]         # what update would change, writes nothing
@@ -35,20 +35,22 @@ the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and
 - `rudy.lock`: the exact version and hashes of every file. Commit it.
 - `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted.
 
-A dependency is a named collection of files from one source. It has either `files`, or `to` for the source as a whole:
+A dependency is a named collection of files from one source. It has either `files`, or `dst` for the source as a whole:
 
 ```toml
-[dependencies.ui]
+[[dependency]]
+name = "ui"
 source = "github:acme/ui"
 branch = "main" # or tag, or ref
+files = [
+  { src = "registry/button.tsx", dst = "src/components/button.tsx" },
+  { src = "registry/icons", dst = "src/icons" },
+]
 
-[dependencies.ui.files]
-"registry/button.tsx" = "src/components/button.tsx"
-"registry/icons" = "src/icons"
-
-[dependencies.lint]
+[[dependency]]
+name = "lint"
 source = "https://example.com/lint.yml"
-to = ".github/workflows/lint.yml"
+dst = ".github/workflows/lint.yml"
 ```
 
 URLs and local paths have no commits: their version is the content hash. `install` can only restore them from the cache or while the

@@ -5,16 +5,17 @@ import java.time.Instant
 class FormatSuite extends munit.FunSuite {
   private val ui =
     """# the design system
-      |[dependencies.ui]
+      |[[dependency]]
+      |name = "ui"
       |source = "github:acme/ui" # ours
       |branch = "main"
-      |
-      |[dependencies.ui.files]
-      |"button.tsx" = "src/button.tsx"
-      |# icons
-      |"icons" = "src/icons"
+      |files = [
+      |  { src = "button.tsx", dst = "src/button.tsx" }, # one
+      |  # icons
+      |  { src = "icons", dst = "src/icons" }
+      |]
       |""".stripMargin
-  private val hello = "# greeting\n[dependencies.hello]\nsource = \"https://example.com/i.svg\"\nto = \"i.svg\"\n"
+  private val hello = "# greeting\n[[dependency]]\nname = \"hello\"\nsource = \"https://example.com/i.svg\"\ndst = \"i.svg\"\n"
 
   private def mapping(path: String, to: String): Mapping = Mapping(os.SubPath(path), os.SubPath(to))
 
@@ -52,12 +53,12 @@ class FormatSuite extends munit.FunSuite {
     assertEquals(Manifest.remove(both, "hello").map(_.stripTrailing), Right(ui.stripTrailing))
     assertEquals(
       Manifest.addFiles(both, "ui", List(mapping("card.tsx", "src/card.tsx"))),
-      Right(both.replace("\"icons\" = \"src/icons\"\n", "\"icons\" = \"src/icons\"\n\"card.tsx\" = \"src/card.tsx\"\n"))
+      Right(both.replace("\"src/icons\" }\n", "\"src/icons\" },\n  { src = \"card.tsx\", dst = \"src/card.tsx\" },\n"))
     )
     val tools = Dependency("tools", Source.Local("../shared"), Version.Default, List(mapping("a", "a"), mapping("b c", "b")))
     assertEquals(Manifest.append(both, tools).flatMap(Manifest.parse).map(_.find(_.name == "tools")), Right(Some(tools)))
 
-    val inline = "[dependencies.ui]\nsource = \"github:acme/ui\"\nfiles = { a = \"a\" }\n"
+    val inline = "[[dependency]]\nname = \"ui\"\nsource = \"github:acme/ui\"\nfiles = [{ src = \"a\", dst = \"a\" }]\n"
     assert(Manifest.parse(inline).isRight)
     assert(Manifest.addFiles(inline, "ui", List(mapping("b", "b"))).isLeft)
   }
@@ -65,8 +66,8 @@ class FormatSuite extends munit.FunSuite {
   test("bad manifests are rejected") {
     val bad = Map(
       "typo in key" -> ui.replace("branch", "brunch"),
-      "no files" -> ui.take(ui.indexOf("[dependencies.ui.files]")),
-      "to and files" -> ui.replace("branch = \"main\"", "to = \"x\""),
+      "no files" -> ui.take(ui.indexOf("files = ")),
+      "dst and files" -> ui.replace("branch = \"main\"", "dst = \"x\""),
       "branch and tag" -> ui.replace("branch = \"main\"", "branch = \"main\"\ntag = \"v1\""),
       "short commit" -> ui.replace("branch = \"main\"", "ref = \"7fd1a60\""),
       "escapes the project" -> ui.replace("src/button.tsx", "../button.tsx"),
@@ -76,9 +77,10 @@ class FormatSuite extends munit.FunSuite {
       "overlap" -> ui.replace("src/button.tsx", "src/icons/button.tsx"),
       "overlap across" -> (ui + hello.replace("\"i.svg\"", "\"src\"")),
       "branch of a URL" -> (hello + "branch = \"main\"\n"),
-      "bad name" -> hello.replace("dependencies.hello", "dependencies.\"a b\""),
+      "bad name" -> hello.replace("\"hello\"", "\"a b\""),
       "same name twice" -> (hello + hello.replace("i.svg", "j.svg")),
-      "not TOML" -> "[dependencies"
+      "table form" -> "[dependencies.ui]\nsource = \"github:acme/ui\"\ndst = \"ui\"\n",
+      "not TOML" -> "[[dependency"
     )
     assert(Manifest.parse(ui + hello).isRight)
     bad.foreach((name, text) => assert(Manifest.parse(text).isLeft, name))
