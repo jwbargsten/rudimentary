@@ -12,6 +12,9 @@ object Sha256 {
   private val initial = primes.take(8).map(p => toFractionBits(math.sqrt(p)))
   private val constants = primes.map(p => toFractionBits(math.cbrt(p)))
 
+  /** As written to rudy.lock. */
+  def toHash(message: Array[Byte]): String = s"sha256:${toHex(message)}"
+
   def toHex(data: Array[Byte]): String = {
     val state = initial.clone()
     val blocks = ByteBuffer.wrap(pad(data))

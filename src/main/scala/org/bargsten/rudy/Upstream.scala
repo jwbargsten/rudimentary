@@ -1,8 +1,11 @@
 package org.bargsten.rudy
 
 import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
 
+import scala.concurrent.duration.Duration
+import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.util.control.NonFatal
 
 import sttp.client4.*
@@ -21,6 +24,18 @@ final case class Selection(paths: List[os.SubPath]) {
 
 /** Access tokens, each sent only to its own host. */
 final case class Tokens(github: Option[String], gitlab: Option[String])
+
+object Upstream {
+  private val ParallelDownloads = 8
+
+  def fetchInParallel[K, V](keys: List[K])(fetch: K => V): Map[K, V] = {
+    val pool = Executors.newFixedThreadPool(ParallelDownloads)
+    try {
+      given ExecutionContext = ExecutionContext.fromExecutor(pool)
+      Await.result(Future.traverse(keys.distinct)(k => Future(k -> fetch(k))), Duration.Inf).toMap
+    } finally pool.shutdown()
+  }
+}
 
 final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
   def resolveVersion(repo: Repository, version: Version): String = {

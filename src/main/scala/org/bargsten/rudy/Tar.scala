@@ -7,7 +7,7 @@ import scala.collection.mutable.ListBuffer
 import error.UpstreamError
 
 final case class RemoteFile(path: String, content: Array[Byte], executable: Boolean) {
-  val hash: String = s"sha256:${Sha256.toHex(content)}"
+  val hash: String = Sha256.toHash(content)
 }
 
 /** Regular files of a tar archive (ustar with pax and GNU long names). Links and devices are left out. */

@@ -3,13 +3,10 @@ package org.bargsten.rudy
 import java.nio.file.Files
 import java.time.Instant
 import java.time.temporal.ChronoUnit
-import java.util.concurrent.Executors
 
 import scala.annotation.tailrec
-import scala.concurrent.duration.Duration
-import scala.concurrent.{Await, ExecutionContext, Future}
 
-import error.{DomainError, ForbiddenError, NotFoundError, UpstreamError}
+import error.{DomainError, ForbiddenError, NotFoundError}
 
 /** What happened to a file of a dependency, or to the dependency as a whole. A `problem` needs the user's attention. */
 final case class Report(name: String, path: Option[os.SubPath], outcome: String, problem: Boolean = false)
@@ -52,8 +49,6 @@ object Project {
 
   /** The outcome of `update` when a conflict was settled by the new upstream version. */
   val Overwritten = "overwritten, compare with git diff"
-
-  private val ParallelDownloads = 8
 }
 
 /** The commands. Everything is fetched and checked before the first file is written. */
@@ -62,7 +57,8 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private val manifestPath = root / ManifestName
   private val lockfilePath = root / LockfileName
-  private val cache = root / CacheDir
+  private val cacheDir = root / CacheDir
+  private val cache = Cache(cacheDir, upstream)
 
   /** Creates the dependency, or adds files to it if it exists with the same source and version. */
   def add(name: String, source: Source, version: Version, files: List[Mapping], force: Boolean): List[Report] = withLock {
@@ -97,8 +93,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     verifyLockfileCurrent(loadManifest(), lockfile)
     val (missing, present) = lockfile.files.partition(readLocal(_).isEmpty)
     verifyNoObstacles(missing.flatMap(findBlockedPath(_, Nil)))
-    restoreCache(missing.map(f => ("base", f, f.base)))
-    missing.foreach(restoreLocal)
+    cache.load(CacheKind.Base, missing).foreach(restoreLocal)
     missing.map(f => Report.of(f, "restored")) ++ present.map(f => Report.of(f, findState(f).label))
   }
 
@@ -107,7 +102,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     val manifest = readManifest()
     verifyCommitted(plan.steps, manifest, mode)
     // First, because a renamed file may differ only in case, or take the place of a directory.
-    plan.orphaned.foreach(clearCache)
+    plan.orphaned.foreach(cache.clear)
     val gone = plan.gone.map(f => dropGone(f, plan.deleted.contains(f), mode))
     val updated = plan.steps.map { step =>
       if (step.isNew) (writeUpstream(step.latest, step.remote), Report.of(step.latest, "added"))
@@ -129,7 +124,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def dropGone(file: LockedFile, deletable: Boolean, mode: UpdateMode): (Option[LockedFile], Report) =
     if (mode == UpdateMode.Keep) (Some(file), Report.of(file, "deleted upstream, kept"))
     else {
-      clearCache(file)
+      cache.clear(file)
       if (deletable) {
         deleteLocal(file)
         (None, Report.of(file, "deleted, no longer upstream"))
@@ -180,7 +175,7 @@ final class Project(root: os.Path, upstream: Upstream) {
           )
         })
       catch { case e: DomainError => Left(e) }
-    val planned = fetchInParallel(dependencies.filter(d => isSelected(d.name)))(planDependency).toList.sortBy(_._1.name)
+    val planned = Upstream.fetchInParallel(dependencies.filter(d => isSelected(d.name)))(planDependency).toList.sortBy(_._1.name)
 
     // What is skipped deletes nothing either, which may leave something in the way of another dependency.
     @tailrec
@@ -266,7 +261,7 @@ final class Project(root: os.Path, upstream: Upstream) {
         (adoptBase(latest, step.remote), "modified, no upstream change")
       case (UpdateAction.KeepLocal, Some(current)) => (current.copy(name = latest.name), "kept, upstream changed")
       case (UpdateAction.Conflict, Some(current))  =>
-        writeCached("incoming", latest, step.remote)
+        cache.storeIncoming(latest, step.remote)
         (current.copy(name = latest.name, incoming = Some(latest.base)), "conflict")
     }
     if (changedMode && file.base == latest.base) writeMode(latest)
@@ -289,8 +284,8 @@ final class Project(root: os.Path, upstream: Upstream) {
       FileStatus(
         f,
         findState(f),
-        Some(findCached("base", f)).filter(os.exists),
-        Some(findCached("incoming", f)).filter(p => f.incoming.nonEmpty && os.exists(p))
+        cache.find(CacheKind.Base, f),
+        cache.find(CacheKind.Incoming, f)
       )
     }
     ProjectStatus(
@@ -303,23 +298,19 @@ final class Project(root: os.Path, upstream: Upstream) {
   /** Unified diffs base→local and, for a conflict, base→incoming. */
   def diff(target: String): String = withLock {
     val files = findFiles(target)
-    restoreCache(files.flatMap(f => ("base", f, f.base) :: f.incoming.toList.map(("incoming", f, _))))
-    files.map(diffFile).mkString
+    val bases = cache.load(CacheKind.Base, files)
+    val incoming = cache.load(CacheKind.Incoming, files)
+    files.map(f => diffFile(f, bases(f), incoming.get(f))).mkString
   }
 
-  private def diffFile(file: LockedFile): String = {
+  private def diffFile(file: LockedFile, base: os.Path, incoming: Option[os.Path]): String = {
     val path = if (file.isBlock) s"${file.path} [${file.name}]" else file.path.toString
-    val base = findCached("base", file).toString
-    val local = readLocal(file) match {
-      case None                       => "/dev/null"
-      case Some(text) if file.isBlock =>
-        val copy = findCached("local", file)
-        os.write.over(copy, text, createFolders = true)
-        copy.toString
-      case _ => (root / file.path).toString
-    }
-    runDiff(base, local, s"base/$path", s"local/$path") +
-      file.incoming.fold("")(_ => runDiff(base, findCached("incoming", file).toString, s"base/$path", s"incoming/$path"))
+    val blockCopy = if (file.isBlock) readLocal(file).map(os.temp(_)) else None
+    val local = blockCopy.map(_.toString).getOrElse(if (readLocal(file).isEmpty) "/dev/null" else (root / file.path).toString)
+    try
+      runDiff(base.toString, local, s"base/$path", s"local/$path") +
+        incoming.fold("")(i => runDiff(base.toString, i.toString, s"base/$path", s"incoming/$path"))
+    finally blockCopy.foreach(os.remove(_))
   }
 
   private def runDiff(from: String, to: String, fromLabel: String, toLabel: String): String = {
@@ -332,14 +323,15 @@ final class Project(root: os.Path, upstream: Upstream) {
   def resolve(target: String): List[Report] = withLock {
     val conflicts = findFiles(target).filter(_.incoming.nonEmpty)
     if (conflicts.isEmpty) throw NotFoundError(s"'$target' has no conflict")
-    // The base is not needed, and may no longer be available.
-    restoreCache(conflicts.flatMap(f => f.incoming.map(("incoming", f, _))))
-    conflicts.foreach(f => os.move.over(findCached("incoming", f), findCached("base", f), createFolders = true))
     val resolved = conflicts.map(f => f.copy(base = f.latest, incoming = None))
+    // Damaged markers must show before anything changes.
+    val reports = resolved.map(f => Report.of(f, s"resolved, ${findState(f).label}"))
+    // The base is not needed, and may no longer be available.
+    cache.promoteIncoming(conflicts)
     conflicts.zip(resolved).foreach((old, file) => if (changesMode(old, file.base)) writeMode(file))
     val lockfile = loadLockfile()
     saveLockfile(lockfile.copy(files = lockfile.files.filterNot(conflicts.contains) ++ resolved))
-    resolved.map(f => Report.of(f, s"resolved, ${findState(f).label}"))
+    reports
   }
 
   def remove(name: String, force: Boolean): List[Report] = withLock {
@@ -370,7 +362,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     os.write.over(manifestPath, Manifest.remove(os.read(manifestPath), name).toTry.get)
     val lockfile = loadLockfile()
     saveLockfile(Lockfile(lockfile.files.filterNot(_.name == name), lockfile.empty.filterNot(_.name == name)))
-    files.foreach(clearCache)
+    files.foreach(cache.clear)
   }
 
   /** The files of a dependency, or the one file at a path. A name wins, `./name` is always a path. */
@@ -407,14 +399,6 @@ final class Project(root: os.Path, upstream: Upstream) {
         Option.when(!current)(fetchRepo(dependency, repo, sha))
       case _ => Some(fetchLatest(dependency))
     }
-
-  private def fetchInParallel[K, V](keys: List[K])(fetch: K => V): Map[K, V] = {
-    val pool = Executors.newFixedThreadPool(ParallelDownloads)
-    try {
-      given ExecutionContext = ExecutionContext.fromExecutor(pool)
-      Await.result(Future.traverse(keys.distinct)(k => Future(k -> fetch(k))), Duration.Inf).toMap
-    } finally pool.shutdown()
-  }
 
   /** `known` tells entries that lost their files from typos. */
   private def planSteps(dependency: Dependency, snapshot: Snapshot, lockfile: Lockfile, known: Lockfile, now: Instant): List[Step] =
@@ -510,7 +494,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** An untracked file or block with other content is here. An empty pair of markers shows where the user wants the block. */
   private def isOccupied(step: Step): Boolean =
-    step.current.isEmpty && readLocal(step.latest).exists(c => toHash(c) != step.remote.hash && !(step.latest.isBlock && c.isEmpty))
+    step.current.isEmpty && readLocal(step.latest).exists(c => Sha256.toHash(c) != step.remote.hash && !(step.latest.isBlock && c.isEmpty))
 
   private def isDeleted(path: os.Path, deleted: List[LockedFile]): Boolean =
     deleted.exists(f => !f.isBlock && isSameFile(root / f.path, path))
@@ -535,8 +519,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** Makes a version the base of the file on disk, and drops an incoming one. */
   private def adoptBase(file: LockedFile, remote: RemoteFile): LockedFile = {
-    writeCached("base", file, remote)
-    os.remove(findCached("incoming", file), checkExists = false)
+    cache.storeBase(file, remote)
     file
   }
 
@@ -550,11 +533,9 @@ final class Project(root: os.Path, upstream: Upstream) {
     if (edited != text) writeFile(path, RemoteFile(path.last, edited.getBytes("UTF-8"), executable = false))
   }
 
-  private def restoreLocal(file: LockedFile): Unit = {
-    val base = findCached("base", file)
+  private def restoreLocal(file: LockedFile, base: os.Path): Unit =
     if (file.isBlock) writeBlock(file, os.read.bytes(base))
     else writeFile(root / file.path, RemoteFile(base.last, os.read.bytes(base), base.toIO.canExecute))
-  }
 
   /** A file with nothing left but the block goes with it. */
   private def deleteLocal(file: LockedFile): Unit =
@@ -575,17 +556,6 @@ final class Project(root: os.Path, upstream: Upstream) {
     }
   }
 
-  /** `kind` is base, incoming or local. Blocks are kept apart: several may belong to one file. */
-  private def findCached(kind: String, file: LockedFile): os.Path =
-    if (file.isBlock) cache / "blocks" / file.name / kind / file.path else cache / kind / file.path
-
-  /** As a new file, because an old one would keep its executable bit. */
-  private def writeCached(kind: String, file: LockedFile, remote: RemoteFile): Unit = {
-    val path = findCached(kind, file)
-    if (os.isFile(path)) os.remove(path)
-    writeFile(path, remote)
-  }
-
   private def writeFile(path: os.Path, remote: RemoteFile): Unit = {
     // Empty directories are left over from deleted files.
     if (os.isDir(path) && os.walk(path).forall(os.isDir(_))) os.remove.all(path)
@@ -593,38 +563,14 @@ final class Project(root: os.Path, upstream: Upstream) {
     if (remote.executable) path.toIO.setExecutable(true, false)
   }
 
-  /** Downloads the versions that are missing from the cache. */
-  private def restoreCache(wanted: List[(String, LockedFile, LockedVersion)]): Unit = {
-    val missing = wanted.filterNot((kind, f, v) => hashFile(findCached(kind, f)).contains(v.hash))
-    val needed = missing.map(_._3).groupMap(v => (v.origin.source, v.origin.resolved))(_.upstream)
-    val snapshots = fetchInParallel(needed.keys.toList)(key => upstream.download(key._1, key._2, Selection(needed(key))))
-    val found = missing.map { (kind, f, v) =>
-      val remote = snapshots((v.origin.source, v.origin.resolved)).files
-        .find(r => ProjectPath.parse(r.path).contains(v.upstream))
-        .map(v.snippet.extract)
-        .filter(_.hash == v.hash)
-        .getOrElse(throw UpstreamError(s"${f.path}: ${v.origin.source} no longer serves the locked $kind version: run 'rudy update'"))
-      (kind, f, remote)
-    }
-    found.foreach(writeCached)
-  }
-
-  private def clearCache(file: LockedFile): Unit =
-    List("base", "incoming", "local").foreach(kind => os.remove(findCached(kind, file), checkExists = false))
-
   private def withLock[A](run: => A): A = {
-    os.write.over(cache / ".gitignore", "*\n", createFolders = true)
-    ProjectLock.withLock(cache / "lock")(run)
+    os.write.over(cacheDir / ".gitignore", "*\n", createFolders = true)
+    ProjectLock.withLock(cacheDir / "lock")(run)
   }
 
   private def findState(file: LockedFile): FileState = FileState.of(file, hashLocal(file))
 
-  private def hashLocal(file: LockedFile): Option[String] = readLocal(file).map(toHash)
-
-  private def hashFile(path: os.Path): Option[String] =
-    Option.when(os.exists(path))(toHash(os.read.bytes(path)))
-
-  private def toHash(content: Array[Byte]): String = s"sha256:${Sha256.toHex(content)}"
+  private def hashLocal(file: LockedFile): Option[String] = readLocal(file).map(Sha256.toHash)
 
   private def readManifest(): Manifest = Manifest.parse(readIfExists(manifestPath)).toTry.get
 
@@ -635,7 +581,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def readIfExists(path: os.Path): String = if (os.exists(path)) os.read(path) else ""
 
   private def saveLockfile(lockfile: Lockfile): Unit = {
-    val temp = cache / LockfileName
+    val temp = cacheDir / LockfileName
     os.write.over(temp, Lockfile.render(lockfile))
     os.move.over(temp, lockfilePath)
   }

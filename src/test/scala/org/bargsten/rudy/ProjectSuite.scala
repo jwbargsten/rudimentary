@@ -609,6 +609,59 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(s.update()("d/a"), "updated")
   }
 
+  test("a cache from another state of the project does no harm") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "one" -> "1", "x/a" -> "2")
+    s.add("u", repo, main, "one" -> "lib")
+    def readState(): List[(String, String)] = List("rudy.toml", "rudy.lock").map(n => n -> s.read(n))
+    val first = readState()
+    s.project.remove("u", force = false)
+    s.add("u", repo, main, "x" -> "lib")
+    val second = readState()
+    // As with git switch, which leaves the cache alone.
+    for ((state, path, content) <- List((first, "lib", "1"), (second, "lib/a", "2"), (first, "lib", "1"))) {
+      os.remove.all(s.root / "lib")
+      state.foreach(s.write(_, _))
+      os.write(s.root / os.SubPath(path), content, createFolders = true)
+      val status = s.project.readStatus().files.head
+      assertEquals((status.state, status.base), (FileState.Clean, None))
+      assertEquals(s.project.diff("u"), "")
+      assertEquals(s.project.readStatus().files.head.base.map(os.read(_)), Some(content))
+    }
+    os.remove.all(s.root / "lib")
+    second.foreach(s.write(_, _))
+    assertEquals(toOutcomes(s.project.install()), Map("lib/a" -> "restored"))
+  }
+
+  test("an old copy of the same file is not taken for the base") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1")
+    s.add("u", repo, main, "a" -> "a")
+    val old = os.read.bytes(s.root / ".rudy" / "base" / "a")
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2")
+    s.update()
+    // Somebody else updated, and only the project came with git pull.
+    os.write.over(s.root / ".rudy" / "base" / "a", old)
+    assertEquals(s.project.readStatus().files.map(_.base), List(None))
+    s.write("a", "3")
+    assert(s.project.diff("a").contains("-2"))
+  }
+
+  test("a conflict with damaged markers stays until they are repaired") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1\n")
+    val snippet = Snippet.of(None, None, true, Some("#"), os.SubPath("x")).toTry.get
+    s.project.add("u", repo, main, List(Mapping(os.SubPath("a"), os.SubPath("x"), snippet)), force = false)
+    val block = s.read("x").replace("1\n", "local\n")
+    s.write("x", block)
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2\n")
+    s.update()
+    s.write("x", block.replace("# <<< rudy:u\n", ""))
+    intercept[ForbiddenError](s.project.resolve("u"))
+    s.write("x", block)
+    assertEquals(toOutcomes(s.project.resolve("u")), Map("x" -> "resolved, modified"))
+  }
+
   test("a file moves below its old path") {
     val s = Setup()
     s.remote.push("acme/ui", Main, "sha1", "lib" -> "1")

@@ -35,7 +35,8 @@ the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and
 
 - `rudy.toml`: what you asked for. Edit it freely, then run `rudy update`.
 - `rudy.lock`: the exact version and hash of every file. Commit it. See below.
-- `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted.
+- `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted. A copy that does not match `rudy.lock`, for example
+  after `git switch`, is not used: `rudy status --json` leaves it out, and `rudy diff` fetches the right one.
 
 A dependency is a named collection of files from one source. It has either `files`, or `target` for the source as a whole:
 
