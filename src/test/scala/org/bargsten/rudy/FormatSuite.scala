@@ -21,9 +21,9 @@ class FormatSuite extends munit.FunSuite {
 
   test("the lockfile survives a round trip") {
     val time = Instant.parse("2026-12-21T21:12:00Z")
-    val url = Origin(Source.Url("https://example.com/a?b=c"), Version.Default, None, time)
+    val url = Origin(Source.Url("https://example.com/a?branch=c#d"), Version.Default, None, time)
     val v1 = Origin(Source.GitHub("acme", "ui"), Version.Tag("v1"), Some("abc"), time)
-    val v2 = Origin(Source.GitHub("acme", "ui"), Version.Tag("v2"), Some("def"), time.plusSeconds(1))
+    val v2 = Origin(Source.GitHub("acme", "ui"), Version.Branch("fix/#12"), Some("def"), time.plusSeconds(1))
     val snippet = Snippet(
       Some(LineRange(Bound.Match("^\\s*\"a\"", false), Some(Bound.Match("b/c", true)))),
       Some("\t"),
@@ -45,6 +45,11 @@ class FormatSuite extends munit.FunSuite {
       List(EmptyEntry("b", v2, mapping("gone", "to/gone")))
     )
     val text = Lockfile.render(lockfile)
+    assert(text.contains("source = \"github:acme/ui?tag=v1#abc\"") && text.contains("source = \"github:acme/ui?branch=fix/#12#def\""), text)
+    val noVersion = Lockfile(List(LockedFile("a", os.SubPath("a"), version(v1.copy(version = Version.Default), "1"), None)), Nil)
+    assert(Lockfile.render(noVersion).contains("source = \"github:acme/ui#abc\""))
+    assertEquals(Lockfile.parse(Lockfile.render(noVersion)), Right(noVersion))
+    assert(Lockfile.parse(text.replace("?tag=v1#abc", "")).isLeft)
     val parsed = Lockfile.parse(text).map(l => l.copy(files = l.files.sortBy(_.target.toString)))
     assertEquals(parsed, Right(lockfile.copy(files = lockfile.files.sortBy(_.target.toString))))
     assertEquals(Lockfile.render(lockfile.copy(files = lockfile.files.reverse)), text)

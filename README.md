@@ -68,9 +68,7 @@ version = 2
 
 [[dependency]]
 name = "ui"
-source = "github:acme/ui"
-branch = "main"
-resolved = "3f9c2a1e8b7d…"
+source = "github:acme/ui?branch=main#3f9c2a1e8b7d…"
 fetched_at = 2026-12-21T21:12:00Z
 files = [
   { path = "src/components/button.tsx", upstream = "registry/button.tsx", hash = "sha256:…" },
@@ -78,9 +76,9 @@ files = [
 ]
 ```
 
-Everything is sorted, with one line per file: a new commit changes `resolved`, `fetched_at` and the lines of the files that changed. URLs and
-local paths have no `resolved`, the hash of each file is its version. The file describes only what came from upstream. For local changes, use
-`rudy status`.
+Everything is sorted, with one line per file: a new commit changes `source`, `fetched_at` and the lines of the files that changed. `source`
+ends with the branch, tag or ref you asked for and the commit it stood for. URLs and local paths have neither, the hash of each file is its
+version. The file describes only what came from upstream. For local changes, use `rudy status`.
 
 - In a conflict, a dependency has two tables, one per commit. The older one has the version your file builds on under `files`, the newer one
   has the version that waits for `rudy resolve` under `incoming`.

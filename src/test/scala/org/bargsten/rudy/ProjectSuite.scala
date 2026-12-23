@@ -560,7 +560,7 @@ class ProjectSuite extends munit.FunSuite {
     s.remote.push("acme/ui", Main, "sha2", files.map(f => f -> (if (f == "f07") "2" else "1"))*)
     s.update()
     val changed = s.read("rudy.lock").linesIterator.toList.diff(before.linesIterator.toList)
-    assertEquals(changed.map(_.trim.takeWhile(_ != ' ')), List("resolved", "fetched_at", "{"))
+    assertEquals(changed.map(_.trim.takeWhile(_ != ' ')), List("source", "fetched_at", "{"))
   }
 
   test("an unreachable upstream leaves everything as it was") {
