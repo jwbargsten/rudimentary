@@ -7,28 +7,34 @@ class ProjectSuite extends munit.FunSuite {
   private val main = Version.Branch("main")
   private val Main = "refs/heads/main"
 
-  private final class Setup {
+  final private class Setup {
     private val base: os.Path = os.temp.dir()
-    val root: os.Path         = base / "project"
-    val shared: os.Path       = base / "shared"
+    val root: os.Path = base / "project"
+    val shared: os.Path = base / "shared"
     os.makeDir(root)
     val remote: FakeUpstream = FakeUpstream(root)
-    val project: Project     = Project(root, remote.upstream)
+    val project: Project = Project(root, remote.upstream)
 
-    def read(path: String): String                 = os.read(root / os.SubPath(path))
+    def read(path: String): String = os.read(root / os.SubPath(path))
     def write(path: String, content: String): Unit = os.write.over(root / os.SubPath(path), content)
     def add(name: String, source: Source, version: Version, files: (String, String)*): List[Report] =
-      project.add(name, source, version, files.toList.map((path, to) => Mapping(if (path.isEmpty) os.sub else os.SubPath(path), os.SubPath(to))), force = false)
+      project.add(
+        name,
+        source,
+        version,
+        files.toList.map((path, to) => Mapping(if (path.isEmpty) os.sub else os.SubPath(path), os.SubPath(to))),
+        force = false
+      )
     def update(names: String*): Map[String, String] = toOutcomes(project.update(names.toList, UpdateMode.Safe))
-    def outdated(): Map[String, String]             = toOutcomes(project.findOutdated(Nil))
-    def states(): Map[String, FileState]            = project.readStatus().files.map(f => f.file.path.toString -> f.state).toMap
+    def outdated(): Map[String, String] = toOutcomes(project.findOutdated(Nil))
+    def states(): Map[String, FileState] = project.readStatus().files.map(f => f.file.path.toString -> f.state).toMap
   }
 
   private def toOutcomes(reports: List[Report]): Map[String, String] =
     reports.map(r => r.path.fold(r.name)(_.toString) -> r.outcome).toMap
 
   test("add, lose files, install the locked version") {
-    val s        = Setup()
+    val s = Setup()
     val longName = "deep/" + "directory/" * 15 + "x" * 120 + ".txt"
     s.remote.push("acme/ui", Main, "sha1", "lib/a.txt" -> "a1", "lib/run.sh" -> "run", s"lib/$longName" -> "long", "libs" -> "no")
     s.remote.serveUrl("https://example.com/c.yml", "c1")
@@ -70,23 +76,23 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(
       s.outdated(),
       Map(
-        "d/clean"   -> "outdated, sha1 → sha2",
-        "d/both"    -> "outdated and modified, sha1 → sha2",
+        "d/clean" -> "outdated, sha1 → sha2",
+        "d/both" -> "outdated and modified, sha1 → sha2",
         "d/deleted" -> "outdated and deleted, sha1 → sha2",
-        "d/gone"    -> "deleted upstream",
-        "d/new"     -> "new"
+        "d/gone" -> "deleted upstream",
+        "d/new" -> "new"
       )
     )
     assertEquals((s.read("rudy.lock"), s.read("d/clean")), (lock, "1"))
     assertEquals(
       s.update(),
       Map(
-        "d/clean"   -> "updated",
-        "d/mine"    -> "modified, no upstream change",
-        "d/both"    -> "conflict",
+        "d/clean" -> "updated",
+        "d/mine" -> "modified, no upstream change",
+        "d/both" -> "conflict",
         "d/deleted" -> "deleted, not restored",
-        "d/gone"    -> "deleted upstream, file kept",
-        "d/new"     -> "added"
+        "d/gone" -> "deleted upstream, file kept",
+        "d/new" -> "added"
       )
     )
     assertEquals((s.read("d/clean"), s.read("d/both"), s.read("d/gone")), ("2", "local", "1"))
@@ -177,7 +183,7 @@ class ProjectSuite extends munit.FunSuite {
     s.write("b", "local")
     s.remote.serveUrl("https://example.com/b", "2")
     s.update()
-    val old  = "2020-01-01T00:00:00Z"
+    val old = "2020-01-01T00:00:00Z"
     val lock = s.read("rudy.lock").replaceAll("fetched_at = [^ ,\n]+", s"fetched_at = $old")
     s.write("rudy.lock", lock)
     assertEquals(s.update(), Map("a" -> "clean", "b" -> "conflict"))
@@ -211,7 +217,7 @@ class ProjectSuite extends munit.FunSuite {
   }
 
   test("GitLab projects in nested groups") {
-    val s      = Setup()
+    val s = Setup()
     val source = Source.parse("gitlab:acme/web/ui").toTry.get
     s.remote.pushGitLab("acme/web/ui", "HEAD", "sha1", "a" -> "1")
     s.add("a", source, Version.Default, "a" -> "a")
@@ -221,7 +227,7 @@ class ProjectSuite extends munit.FunSuite {
   }
 
   test("any git repository, without a checkout") {
-    val s      = Setup()
+    val s = Setup()
     val origin = os.temp.dir()
     def git(args: String*): String =
       os.proc("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", args)

@@ -7,7 +7,7 @@ class UpdateActionSuite extends munit.FunSuite {
 
   private def verifyMode(mode: UpdateMode, unchangedUpstream: List[UpdateAction], changedUpstream: List[UpdateAction]): Unit =
     for {
-      (upstream, expected)     <- List("base" -> unchangedUpstream, "new" -> changedUpstream)
+      (upstream, expected) <- List("base" -> unchangedUpstream, "new" -> changedUpstream)
       ((name, hash), expected) <- local.zip(expected)
     } test(s"$mode: local $name, upstream $upstream") {
       assertEquals(UpdateAction.decide("base", hash, upstream, mode), expected)

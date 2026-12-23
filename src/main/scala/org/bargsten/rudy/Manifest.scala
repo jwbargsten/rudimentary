@@ -9,21 +9,21 @@ object Manifest {
   private val keys = Set("source", "to", "files") ++ Version.keys
 
   def parse(text: String): Either[DecodeError, List[Dependency]] = for {
-    root         <- TomlTable.parse(Project.ManifestName, text, Set(Root))
-    tables       <- root.findNamedTables(Root, keys)
+    root <- TomlTable.parse(Project.ManifestName, text, Set(Root))
+    tables <- root.findNamedTables(Root, keys)
     dependencies <- TomlTable.traverse(tables)(parseDependency)
-    _            <- verifyDistinct(dependencies)
+    _ <- verifyDistinct(dependencies)
   } yield dependencies
 
   private def parseDependency(name: String, table: TomlTable): Either[DecodeError, Dependency] = for {
-    source     <- table.requireString("source").flatMap(Source.parse)
-    branch     <- table.findString("branch")
-    tag        <- table.findString("tag")
-    ref        <- table.findString("ref")
-    version    <- Version.of(branch, tag, ref)
-    to         <- table.findString("to")
-    files      <- table.findStrings("files")
-    mappings   <- parseMappings(name, to, files)
+    source <- table.requireString("source").flatMap(Source.parse)
+    branch <- table.findString("branch")
+    tag <- table.findString("tag")
+    ref <- table.findString("ref")
+    version <- Version.of(branch, tag, ref)
+    to <- table.findString("to")
+    files <- table.findStrings("files")
+    mappings <- parseMappings(name, to, files)
     dependency <- Dependency.of(name, source, version, mappings)
   } yield dependency
 
@@ -32,7 +32,7 @@ object Manifest {
       to: Option[String],
       files: Option[List[(String, String)]]
   ): Either[DecodeError, List[Mapping]] = (to, files) match {
-    case (Some(dest), None) => ProjectPath.parseDestination(dest).map(d => List(Mapping(os.sub, d)))
+    case (Some(dest), None)    => ProjectPath.parseDestination(dest).map(d => List(Mapping(os.sub, d)))
     case (None, Some(entries)) =>
       TomlTable.traverse(entries)((path, dest) =>
         for {
@@ -51,9 +51,9 @@ object Manifest {
   }
 
   def append(text: String, dependency: Dependency): Either[DecodeError, String] = {
-    val header  = s"$Root.${dependency.name}"
-    val fields  = ("source" -> dependency.source.toString) :: dependency.version.toField.toList
-    val main    = s"[$header]\n" + fields.map((key, value) => s"$key = ${quote(value)}\n").mkString
+    val header = s"$Root.${dependency.name}"
+    val fields = ("source" -> dependency.source.toString) :: dependency.version.toField.toList
+    val main = s"[$header]\n" + fields.map((key, value) => s"$key = ${quote(value)}\n").mkString
     val files = dependency.files match {
       case List(Mapping(os.sub, to)) => s"to = ${quote(to.toString)}\n"
       case mappings                  => s"\n[$header.files]\n${mappings.map(renderMapping).mkString}"
@@ -65,9 +65,9 @@ object Manifest {
   def addFiles(text: String, name: String, mappings: List[Mapping]): Either[DecodeError, String] = {
     val lines = text.linesWithSeparators.toVector
     val start = lines.indexWhere(TomlTable.findHeader(_).contains(s"$Root.$name.files"))
-    val next  = lines.indexWhere(TomlTable.findHeader(_).nonEmpty, start + 1)
-    val end   = if (next < 0) lines.size else next
-    val last  = lines.lastIndexWhere(l => !l.isBlank && !l.trim.startsWith("#"), end - 1)
+    val next = lines.indexWhere(TomlTable.findHeader(_).nonEmpty, start + 1)
+    val end = if (next < 0) lines.size else next
+    val last = lines.lastIndexWhere(l => !l.isBlank && !l.trim.startsWith("#"), end - 1)
     if (start < 0) Left(DecodeError(s"[$Root.$name.files] not found in ${Project.ManifestName}, add the files there by hand"))
     else {
       val before = lines.take(last + 1).mkString.stripLineEnd + "\n"
@@ -79,7 +79,7 @@ object Manifest {
 
   def remove(text: String, name: String): Either[DecodeError, String] = {
     val header = s"$Root.$name"
-    val lines  = text.linesWithSeparators.toVector
+    val lines = text.linesWithSeparators.toVector
     // Comments directly above a header belong to it.
     val starts = lines.indices.toList.flatMap(i =>
       TomlTable.findHeader(lines(i)).map(_ -> (lines.lastIndexWhere(l => !l.trim.startsWith("#"), i - 1) + 1))
@@ -98,7 +98,7 @@ object Manifest {
   /** The user may write the same content in ways these edits don't know, so the result must read as intended. */
   private def verifyEdit(before: String, after: String)(expected: List[Dependency] => List[Dependency]): Either[DecodeError, String] =
     for {
-      old    <- parse(before)
+      old <- parse(before)
       edited <- parse(after)
       _ <- Either.cond(
         edited == expected(old).sortBy(_.name),

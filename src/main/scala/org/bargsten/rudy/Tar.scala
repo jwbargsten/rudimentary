@@ -15,18 +15,18 @@ object Tar {
   private val BlockSize = 512
 
   def extract(archive: Array[Byte]): List[RemoteFile] = {
-    val files                    = ListBuffer.empty[RemoteFile]
+    val files = ListBuffer.empty[RemoteFile]
     var longName: Option[String] = None
-    var pos                      = 0
+    var pos = 0
     while (pos + BlockSize <= archive.length && archive(pos) != 0) {
       val header = archive.slice(pos, pos + BlockSize)
-      val size   = parseOctal(header, 124, 12)
-      val start  = pos + BlockSize
+      val size = parseOctal(header, 124, 12)
+      val start = pos + BlockSize
       if (size > archive.length - start) throw UpstreamError("the archive is truncated")
       val content = archive.slice(start, start + size.toInt)
       header(156).toChar match {
-        case 'x' => longName = parsePaxPath(content).orElse(longName)
-        case 'L' => longName = Some(readString(content, 0, content.length))
+        case 'x'  => longName = parsePaxPath(content).orElse(longName)
+        case 'L'  => longName = Some(readString(content, 0, content.length))
         case kind =>
           if (kind == '0' || kind == 0) {
             val executable = (parseOctal(header, 100, 8) & 0x49) != 0 // 0111
@@ -40,7 +40,7 @@ object Tar {
   }
 
   private def readName(header: Array[Byte]): String = {
-    val name   = readString(header, 0, 100)
+    val name = readString(header, 0, 100)
     val prefix = if (readString(header, 257, 5) == "ustar") readString(header, 345, 155) else ""
     if (prefix.isEmpty) name else s"$prefix/$name"
   }
@@ -54,7 +54,7 @@ object Tar {
   /** Pax records are `<length> <key>=<value>\n`, where length counts the bytes of the whole record. */
   private def parsePaxPath(content: Array[Byte]): Option[String] = {
     var path: Option[String] = None
-    var pos                  = 0
+    var pos = 0
     while (pos < content.length) {
       val length = String(content.drop(pos).takeWhile(_ != ' '), UTF_8).toInt
       val record = String(content.slice(pos, pos + length - 1), UTF_8).dropWhile(_ != ' ').drop(1)

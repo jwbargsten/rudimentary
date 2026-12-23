@@ -46,7 +46,7 @@ final class TomlTable private (name: String, values: Map[String, Value]) {
 
   /** A table of strings, sorted by key. */
   def findStrings(key: String): Either[DecodeError, Option[List[(String, String)]]] = findEntries(key).flatMap {
-    case None => Right(None)
+    case None          => Right(None)
     case Some(entries) =>
       TomlTable
         .traverse(entries) {
@@ -67,9 +67,9 @@ object TomlTable {
   private val Header = """\s*\[([^\[\]]+)\]\s*(?:#.*)?""".r
 
   def parse(file: String, text: String, keys: Set[String]): Either[DecodeError, TomlTable] = for {
-    _    <- verifyHeaders(file, text)
+    _ <- verifyHeaders(file, text)
     root <- toml.Toml.parse(text).left.map((_, message) => DecodeError(s"$file: $message"))
-    tbl  <- of(file, root, keys)
+    tbl <- of(file, root, keys)
   } yield tbl
 
   /** The library silently drops the first of two equal tables, and a table that comes before its parent. */

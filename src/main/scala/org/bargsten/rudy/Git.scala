@@ -10,24 +10,24 @@ import error.{NotFoundError, UpstreamError}
 private object Libgit2 {
   type Handle = Ptr[Byte]
 
-  def git_libgit2_init(): CInt                                                        = extern
-  def git_error_last(): Ptr[CStruct2[CString, CInt]]                                  = extern
-  def git_repository_init(out: Ptr[Handle], path: CString, bare: CUnsignedInt): CInt  = extern
-  def git_repository_free(repo: Handle): Unit                                         = extern
-  def git_revparse_single(out: Ptr[Handle], repo: Handle, spec: CString): CInt        = extern
-  def git_tree_lookup(out: Ptr[Handle], repo: Handle, id: Handle): CInt               = extern
-  def git_tree_free(tree: Handle): Unit                                               = extern
-  def git_tree_entrycount(tree: Handle): CSize                                        = extern
-  def git_tree_entry_byindex(tree: Handle, index: CSize): Handle                      = extern
-  def git_tree_entry_name(entry: Handle): CString                                     = extern
-  def git_tree_entry_filemode(entry: Handle): CInt                                    = extern
-  def git_tree_entry_id(entry: Handle): Handle                                        = extern
-  def git_blob_lookup(out: Ptr[Handle], repo: Handle, id: Handle): CInt               = extern
-  def git_blob_free(blob: Handle): Unit                                               = extern
-  def git_blob_rawsize(blob: Handle): CLongLong                                       = extern
-  def git_blob_rawcontent(blob: Handle): Ptr[Byte]                                    = extern
+  def git_libgit2_init(): CInt = extern
+  def git_error_last(): Ptr[CStruct2[CString, CInt]] = extern
+  def git_repository_init(out: Ptr[Handle], path: CString, bare: CUnsignedInt): CInt = extern
+  def git_repository_free(repo: Handle): Unit = extern
+  def git_revparse_single(out: Ptr[Handle], repo: Handle, spec: CString): CInt = extern
+  def git_tree_lookup(out: Ptr[Handle], repo: Handle, id: Handle): CInt = extern
+  def git_tree_free(tree: Handle): Unit = extern
+  def git_tree_entrycount(tree: Handle): CSize = extern
+  def git_tree_entry_byindex(tree: Handle, index: CSize): Handle = extern
+  def git_tree_entry_name(entry: Handle): CString = extern
+  def git_tree_entry_filemode(entry: Handle): CInt = extern
+  def git_tree_entry_id(entry: Handle): Handle = extern
+  def git_blob_lookup(out: Ptr[Handle], repo: Handle, id: Handle): CInt = extern
+  def git_blob_free(blob: Handle): Unit = extern
+  def git_blob_rawsize(blob: Handle): CLongLong = extern
+  def git_blob_rawcontent(blob: Handle): Ptr[Byte] = extern
 
-  @blocking def rudy_git_resolve(url: CString, ref: CString, out: CString): CInt                       = extern
+  @blocking def rudy_git_resolve(url: CString, ref: CString, out: CString): CInt = extern
   @blocking def rudy_git_fetch(repo: Handle, url: CString, refspec: CString, depth: CInt): CInt = extern
 }
 
@@ -35,9 +35,9 @@ private object Libgit2 {
 object Git {
   import Libgit2.*
 
-  private val NoRef          = 1
-  private val ModeTree       = 0x4000 // 040000
-  private val ModeFile       = 0x81a4 // 100644
+  private val NoRef = 1
+  private val ModeTree = 0x4000 // 040000
+  private val ModeFile = 0x81a4 // 100644
   private val ModeExecutable = 0x81ed // 100755
 
   private lazy val initialized: Unit = {
@@ -72,8 +72,8 @@ object Git {
     finally os.remove.all(dir)
   }
 
-  /** Fetches only the tip of the branch or tag, or else the single commit. Not every server hands out a commit by its hash, then the
-    * whole history is needed.
+  /** Fetches only the tip of the branch or tag, or else the single commit. Not every server hands out a commit by its hash, then the whole
+    * history is needed.
     */
   private def fetchCommit(repo: Handle, url: String, sha: String, ref: Option[String])(using Zone): Unit = {
     def fetch(refspec: String, depth: Int): Int = rudy_git_fetch(repo, toCString(url), toCString(refspec), depth)
@@ -86,7 +86,7 @@ object Git {
   }
 
   private def hasCommit(repo: Handle, sha: String)(using Zone): Boolean = {
-    val out   = alloc[Handle]()
+    val out = alloc[Handle]()
     val found = git_revparse_single(out, repo, toCString(s"$sha^{tree}")) == 0
     if (found) git_tree_free(!out)
     found
@@ -95,7 +95,7 @@ object Git {
   private def readTree(repo: Handle, tree: Handle, prefix: String, url: String, selection: Selection): List[RemoteFile] =
     (0 until git_tree_entrycount(tree).toInt).toList.flatMap { i =>
       val entry = git_tree_entry_byindex(tree, i.toCSize)
-      val path  = prefix + fromCString(git_tree_entry_name(entry))
+      val path = prefix + fromCString(git_tree_entry_name(entry))
       git_tree_entry_filemode(entry) match {
         case ModeTree =>
           Zone {
@@ -126,7 +126,7 @@ object Git {
 
   private def verifySuccess(url: String, code: Int): Unit =
     if (code != 0) {
-      val last    = git_error_last()
+      val last = git_error_last()
       val message = if (last == null || last._1 == null) s"libgit2 error $code" else fromCString(last._1)
       throw UpstreamError(s"$url: $message")
     }

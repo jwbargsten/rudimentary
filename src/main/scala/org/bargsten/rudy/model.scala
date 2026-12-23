@@ -30,10 +30,10 @@ enum Source {
 object Source {
   private val GitHubPattern = "github:([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)".r
   private val GitLabPattern = "gitlab:([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)".r
-  private val GitPattern    = "git\\+((?:https?|ssh|file)://\\S+)".r
-  private val UrlPattern    = "(https?://\\S+)".r
-  private val LocalPattern  = "((?:\\.{1,2}|/|\\./.*|\\.\\./.*|/.*))".r
-  private val Password      = "[a-z]+://[^/@]*:[^/@]*@.*".r
+  private val GitPattern = "git\\+((?:https?|ssh|file)://\\S+)".r
+  private val UrlPattern = "(https?://\\S+)".r
+  private val LocalPattern = "((?:\\.{1,2}|/|\\./.*|\\.\\./.*|/.*))".r
+  private val Password = "[a-z]+://[^/@]*:[^/@]*@.*".r
 
   def parse(v: String): Either[DecodeError, Source] = v match {
     case _ if v.exists(_.isControl) => Left(DecodeError("a source must not contain control characters"))
@@ -43,8 +43,9 @@ object Source {
     case GitPattern(url)            => Right(Git(url))
     case UrlPattern(url)            => Right(Url(url))
     case LocalPattern(path)         => Right(Local(path))
-    case _ =>
-      val expected = "github:<owner>/<repo>, gitlab:<group>/<project>, git+<https, ssh or file URL>, an http(s) URL, or a path starting with ./, ../ or /"
+    case _                          =>
+      val expected =
+        "github:<owner>/<repo>, gitlab:<group>/<project>, git+<https, ssh or file URL>, an http(s) URL, or a path starting with ./, ../ or /"
       Left(DecodeError(s"invalid source '$v': expected $expected (branches, tags and refs are given separately)"))
   }
 }
@@ -79,7 +80,7 @@ object Version {
 
   def of(branch: Option[String], tag: Option[String], ref: Option[String]): Either[DecodeError, Version] =
     branch.map(Branch(_)).toList ++ tag.map(Tag(_)) ++ ref.map(Ref(_)) match {
-      case Nil => Right(Default)
+      case Nil                                                                                   => Right(Default)
       case List(version) if version.toField.exists((_, v) => v.isBlank || v.exists(_.isControl)) =>
         Left(DecodeError("branch, tag and ref must not be empty"))
       case List(Ref(v)) if !isCommit(v) && !v.startsWith("refs/") =>
@@ -99,8 +100,8 @@ final case class Dependency(name: String, source: Source, version: Version, file
 
 object Dependency {
   def of(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Dependency] = source match {
-    case _ if !name.matches("[A-Za-z0-9_-]+") => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
-    case _ if files.isEmpty                   => Left(DecodeError(s"$name: no files"))
+    case _ if !name.matches("[A-Za-z0-9_-]+")            => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
+    case _ if files.isEmpty                              => Left(DecodeError(s"$name: no files"))
     case _: Source.Url if files.exists(_.path != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'to'"))
     case _: (Source.Url | Source.Local) if version != Version.Default =>
       Left(DecodeError(s"$name: only repositories have branches, tags and refs"))

@@ -5,7 +5,7 @@ import TomlTable.quote
 
 object Lockfile {
   private val FormatVersion = 1L
-  private val incomingKeys  = Set("resolved", "url", "fetched_at", "hash")
+  private val incomingKeys = Set("resolved", "url", "fetched_at", "hash")
   private val keys = Version.keys ++
     Set("name", "path", "source", "resolved", "upstream", "url", "fetched_at", "base_hash", "local_hash", "state", "incoming")
 
@@ -13,57 +13,57 @@ object Lockfile {
     if (text.isBlank) Right(Nil)
     else
       for {
-        root   <- TomlTable.parse(Project.LockfileName, text, Set("version", "file"))
-        _      <- root.findNumber("version").flatMap(verifyFormat)
+        root <- TomlTable.parse(Project.LockfileName, text, Set("version", "file"))
+        _ <- root.findNumber("version").flatMap(verifyFormat)
         tables <- root.findTables("file", keys)
-        files  <- TomlTable.traverse(tables)(parseFile)
+        files <- TomlTable.traverse(tables)(parseFile)
       } yield files
 
   private def verifyFormat(version: Option[Long]): Either[DecodeError, Unit] = version match {
     case Some(FormatVersion) => Right(())
     case Some(v)             => Left(DecodeError(s"${Project.LockfileName} has version $v, this rudy reads version $FormatVersion"))
-    case None => Left(DecodeError(s"${Project.LockfileName} has no version: delete it and run 'rudy update'"))
+    case None                => Left(DecodeError(s"${Project.LockfileName} has no version: delete it and run 'rudy update'"))
   }
 
   private def parseFile(table: TomlTable): Either[DecodeError, LockedFile] = for {
-    name      <- table.requireString("name")
-    path      <- table.requireString("path").flatMap(ProjectPath.parseDestination)
-    source    <- table.requireString("source").flatMap(Source.parse)
-    branch    <- table.findString("branch")
-    tag       <- table.findString("tag")
-    ref       <- table.findString("ref")
-    version   <- Version.of(branch, tag, ref)
-    resolved  <- table.requireString("resolved")
-    upstream  <- table.requireString("upstream").flatMap(ProjectPath.parse)
-    url       <- table.requireString("url")
+    name <- table.requireString("name")
+    path <- table.requireString("path").flatMap(ProjectPath.parseDestination)
+    source <- table.requireString("source").flatMap(Source.parse)
+    branch <- table.findString("branch")
+    tag <- table.findString("tag")
+    ref <- table.findString("ref")
+    version <- Version.of(branch, tag, ref)
+    resolved <- table.requireString("resolved")
+    upstream <- table.requireString("upstream").flatMap(ProjectPath.parse)
+    url <- table.requireString("url")
     fetchedAt <- table.requireInstant("fetched_at")
-    baseHash  <- table.requireString("base_hash")
+    baseHash <- table.requireString("base_hash")
     localHash <- table.requireString("local_hash")
-    incoming  <- table.findTable("incoming", incomingKeys).flatMap(t => TomlTable.traverse(t.toList)(parseIncoming).map(_.headOption))
+    incoming <- table.findTable("incoming", incomingKeys).flatMap(t => TomlTable.traverse(t.toList)(parseIncoming).map(_.headOption))
   } yield LockedFile(name, path, source, version, resolved, upstream, url, fetchedAt, baseHash, localHash, incoming)
 
   private def parseIncoming(table: TomlTable): Either[DecodeError, Incoming] = for {
-    resolved  <- table.requireString("resolved")
-    url       <- table.requireString("url")
+    resolved <- table.requireString("resolved")
+    url <- table.requireString("url")
     fetchedAt <- table.requireInstant("fetched_at")
-    hash      <- table.requireString("hash")
+    hash <- table.requireString("hash")
   } yield Incoming(resolved, url, fetchedAt, hash)
 
   /** `state` is written for readers and derived again on load. */
   def render(files: Iterable[LockedFile]): String = {
     val tables = files.toList.sortBy(f => (f.name, f.path.toString)).map { f =>
       val fields = List(
-        Some("name"   -> quote(f.name)),
-        Some("path"   -> quote(f.path.toString)),
+        Some("name" -> quote(f.name)),
+        Some("path" -> quote(f.path.toString)),
         Some("source" -> quote(f.source.toString)),
         f.version.toField.map((key, value) => key -> quote(value)),
-        Some("resolved"   -> quote(f.resolved)),
-        Some("upstream"   -> quote(f.upstream.toString)),
-        Some("url"        -> quote(f.url)),
+        Some("resolved" -> quote(f.resolved)),
+        Some("upstream" -> quote(f.upstream.toString)),
+        Some("url" -> quote(f.url)),
         Some("fetched_at" -> f.fetchedAt.toString),
-        Some("base_hash"  -> quote(f.baseHash)),
+        Some("base_hash" -> quote(f.baseHash)),
         Some("local_hash" -> quote(f.localHash)),
-        Some("state"      -> quote(f.state.label)),
+        Some("state" -> quote(f.state.label)),
         f.incoming.map(i =>
           "incoming" ->
             s"{ resolved = ${quote(i.resolved)}, url = ${quote(i.url)}, fetched_at = ${i.fetchedAt}, hash = ${quote(i.hash)} }"

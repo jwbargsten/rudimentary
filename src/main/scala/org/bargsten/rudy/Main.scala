@@ -1,6 +1,6 @@
 package org.bargsten.rudy
 
-import mainargs.{Flag, Leftover, ParserForMethods, arg, main}
+import mainargs.{arg, main, Flag, Leftover, ParserForMethods}
 import sttp.client4.curl.CurlBackend
 
 import error.{DecodeError, DomainError}
@@ -20,7 +20,7 @@ object Main {
       @arg(doc = "overwrite existing files") force: Flag,
       @arg(doc = "files or directories inside the source") paths: Leftover[String]
   ): Unit = runCommand {
-    val parsed  = Source.parse(source).toTry.get
+    val parsed = Source.parse(source).toTry.get
     val version = Version.of(branch, tag, ref).toTry.get
     printReports(openProject().add(name, parsed, version, chooseMappings(parsed, paths.value.toList, to), force.value))
   }
@@ -95,7 +95,7 @@ object Main {
     }
     paths match {
       case Nil => List(Mapping(os.sub, chooseDestination(findFileName(source))))
-      case _ =>
+      case _   =>
         paths.map { v =>
           val path = ProjectPath.parse(v).toTry.get
           Mapping(path, chooseDestination(Some(path.last)))
@@ -122,18 +122,18 @@ object Main {
       "files" -> status.files.map { s =>
         val version = s.file.version.toField.toMap
         ujson.Obj(
-          "name"             -> s.file.name,
-          "path"             -> s.file.path.toString,
-          "state"            -> s.state.label,
-          "source"           -> s.file.source.toString,
-          "branch"           -> toJsonString(version.get("branch")),
-          "tag"              -> toJsonString(version.get("tag")),
-          "ref"              -> toJsonString(version.get("ref")),
-          "resolved"         -> s.file.resolved,
+          "name" -> s.file.name,
+          "path" -> s.file.path.toString,
+          "state" -> s.state.label,
+          "source" -> s.file.source.toString,
+          "branch" -> toJsonString(version.get("branch")),
+          "tag" -> toJsonString(version.get("tag")),
+          "ref" -> toJsonString(version.get("ref")),
+          "resolved" -> s.file.resolved,
           "incomingResolved" -> toJsonString(s.file.incoming.map(_.resolved)),
-          "base"             -> toJsonString(s.base),
-          "local"            -> toJsonString(Some(os.pwd / s.file.path).filter(os.exists)),
-          "incoming"         -> toJsonString(s.incoming)
+          "base" -> toJsonString(s.base),
+          "local" -> toJsonString(Some(os.pwd / s.file.path).filter(os.exists)),
+          "incoming" -> toJsonString(s.incoming)
         )
       },
       "notInstalled" -> status.notInstalled.map(_.name)

@@ -64,21 +64,21 @@ class FormatSuite extends munit.FunSuite {
 
   test("bad manifests are rejected") {
     val bad = Map(
-      "typo in key"         -> ui.replace("branch", "brunch"),
-      "no files"            -> ui.take(ui.indexOf("[dependencies.ui.files]")),
-      "to and files"        -> ui.replace("branch = \"main\"", "to = \"x\""),
-      "branch and tag"      -> ui.replace("branch = \"main\"", "branch = \"main\"\ntag = \"v1\""),
-      "short commit"        -> ui.replace("branch = \"main\"", "ref = \"7fd1a60\""),
+      "typo in key" -> ui.replace("branch", "brunch"),
+      "no files" -> ui.take(ui.indexOf("[dependencies.ui.files]")),
+      "to and files" -> ui.replace("branch = \"main\"", "to = \"x\""),
+      "branch and tag" -> ui.replace("branch = \"main\"", "branch = \"main\"\ntag = \"v1\""),
+      "short commit" -> ui.replace("branch = \"main\"", "ref = \"7fd1a60\""),
       "escapes the project" -> ui.replace("src/button.tsx", "../button.tsx"),
-      "absolute"            -> ui.replace("src/button.tsx", "/etc/passwd"),
-      "reserved"            -> ui.replace("src/button.tsx", ".git/hooks/pre-commit"),
-      "unknown source"      -> ui.replace("github:", "svn:"),
-      "overlap"             -> ui.replace("src/button.tsx", "src/icons/button.tsx"),
-      "overlap across"      -> (ui + hello.replace("\"i.svg\"", "\"src\"")),
-      "branch of a URL"     -> (hello + "branch = \"main\"\n"),
-      "bad name"            -> hello.replace("dependencies.hello", "dependencies.\"a b\""),
-      "same name twice"     -> (hello + hello.replace("i.svg", "j.svg")),
-      "not TOML"            -> "[dependencies"
+      "absolute" -> ui.replace("src/button.tsx", "/etc/passwd"),
+      "reserved" -> ui.replace("src/button.tsx", ".git/hooks/pre-commit"),
+      "unknown source" -> ui.replace("github:", "svn:"),
+      "overlap" -> ui.replace("src/button.tsx", "src/icons/button.tsx"),
+      "overlap across" -> (ui + hello.replace("\"i.svg\"", "\"src\"")),
+      "branch of a URL" -> (hello + "branch = \"main\"\n"),
+      "bad name" -> hello.replace("dependencies.hello", "dependencies.\"a b\""),
+      "same name twice" -> (hello + hello.replace("i.svg", "j.svg")),
+      "not TOML" -> "[dependencies"
     )
     assert(Manifest.parse(ui + hello).isRight)
     bad.foreach((name, text) => assert(Manifest.parse(text).isLeft, name))
