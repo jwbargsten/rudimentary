@@ -1,0 +1,29 @@
+# CLAUDE.md
+
+rudy installs files from remote sources and tracks their origin. Behaviour: `README.md`. `alt/` is the old Rust attempt, for reference only.
+
+## Commands
+
+`make build`, `make test`, `make dev` (binary in `target/rudy`). Single suite: `scala-cli test . --test-only '*ProjectSuite'`.
+
+## Decisions
+
+- No git, neither library nor subprocess. Fetching is plain HTTP.
+- Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.
+- Refs are resolved to a commit SHA, URLs to a content hash, before anything is written.
+- `install` uses `resolved`, never `requested`.
+- rudy.toml is the user's file: edit it textually and keep comments.
+
+## Layout (`org.bargsten.rudy`)
+
+- `Project.scala`: the commands. Fetch and check everything first, then write.
+- `UpdateAction.scala`: the decision table, a pure function with exhaustive tests.
+- `Upstream.scala`: HTTP. `Tar.scala`, `Sha256.scala`: pure.
+- `model.scala`, `Manifest.scala`, `Lockfile.scala`, `toml.scala`: data and file formats.
+
+## Scala Native
+
+- 0.5.x. Training data is thin: check scala-native.org and compile often.
+- The Java library is partial. `java.security.MessageDigest` is missing, hence `Sha256.scala`. Missing methods only show when linking, so
+  `make build` is not enough: run `make test` or `make dev`.
+- Curly braces, no significant whitespace.
