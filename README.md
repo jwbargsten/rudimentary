@@ -163,5 +163,14 @@ reported as gone until you remove it, and its files are installed again if they 
 ## Building
 
 Needs scala-cli, clang, libcurl, zlib, libidn2 and libgit2 1.7 or newer (`brew install libidn2 libgit2`). `make help` lists the targets.
+
+```sh
+make dist      # run all checks and build dist/rudy
+make install   # copy it to ~/.local/bin
+```
+
+As with autoconf, `make install prefix=/usr/local` installs to `/usr/local/bin`. `bindir` sets the directory itself, and `DESTDIR` is put in
+front of it for packaging.
+
 `make test-integration` also runs the real binary against git repositories it creates in a temporary directory. It needs git, but no network.
 `rudy diff` calls the system's `diff`.

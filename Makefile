@@ -1,7 +1,11 @@
-.PHONY: help dev lint fmt test test-integration build clean dist
+.PHONY: help dev lint fmt test test-integration build clean dist install
 .DEFAULT_GOAL := help
 
 SCALA_CLI := scala-cli --power
+# Names as in autoconf: sudo make install prefix=/usr/local
+prefix = $(HOME)/.local
+exec_prefix = $(prefix)
+bindir = $(exec_prefix)/bin
 
 help: ## this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9._-]+:.*?## / {printf "\033[1m\033[36m%-38s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -33,3 +37,9 @@ clean: ## delete build output
 dist: lint test-integration ## build the optimised binary, dist/rudy
 	mkdir -p dist
 	$(SCALA_CLI) package . --native-mode release-fast -o dist/rudy -f < /dev/null
+
+# Does not depend on dist, so that sudo never builds.
+install: ## install dist/rudy to prefix/bin, by default ~/.local/bin (needs make dist)
+	@test -f dist/rudy || { echo "run make dist first" >&2; exit 1; }
+	mkdir -p "$(DESTDIR)$(bindir)"
+	install -m 755 dist/rudy "$(DESTDIR)$(bindir)/rudy"
