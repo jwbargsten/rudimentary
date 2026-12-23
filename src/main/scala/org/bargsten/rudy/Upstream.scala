@@ -15,12 +15,16 @@ final case class Snapshot(resolved: String, url: String, files: List[RemoteFile]
 final case class Tokens(github: Option[String], gitlab: Option[String])
 
 final class Upstream(backend: SyncBackend, tokens: Tokens) {
-  def resolveRef(repo: Repository, ref: String): String = {
-    val (url, field) = repo match {
-      case Source.GitHub(owner, name) => (uri"https://api.github.com/repos/$owner/$name/commits/$ref", "sha")
-      case Source.GitLab(project)     => (uri"https://gitlab.com/api/v4/projects/$project/repository/commits/$ref", "id")
-    }
-    val (token, tokenName) = findToken(repo)
+  def resolveRef(repo: Repository, ref: String): String = repo match {
+    case Source.GitHub(owner, name) =>
+      askForCommit(repo, ref, uri"https://api.github.com/repos/$owner/$name/commits/$ref", "sha", tokens.github, "GITHUB_TOKEN")
+    case Source.GitLab(project) =>
+      val url = uri"https://gitlab.com/api/v4/projects/$project/repository/commits/$ref"
+      askForCommit(repo, ref, url, "id", tokens.gitlab, "GITLAB_TOKEN")
+    case Source.Git(url) => Git.resolveRef(url, ref)
+  }
+
+  private def askForCommit(repo: Repository, ref: String, url: Uri, field: String, token: Option[String], tokenName: String): String = {
     val body = get(url, token) match {
       case (StatusCode.Ok, body) => body
       case (StatusCode.NotFound | StatusCode.UnprocessableEntity | StatusCode.Unauthorized, _) =>
@@ -33,25 +37,25 @@ final class Upstream(backend: SyncBackend, tokens: Tokens) {
   }
 
   /** For a URL there is no way to ask for a version: callers compare the hash with what they expect. */
-  def download(source: Source, resolved: String): Snapshot = source match {
-    case repo: Repository => downloadRepo(repo, resolved)
+  def download(source: Source, resolved: String, wanted: String => Boolean): Snapshot = source match {
+    case repo: Repository => downloadRepo(repo, resolved, None, wanted)
     case Source.Url(url)  => downloadUrl(url)
   }
 
-  def downloadRepo(repo: Repository, sha: String): Snapshot = {
-    val url = repo match {
-      case Source.GitHub(owner, name) => uri"https://codeload.github.com/$owner/$name/tar.gz/$sha"
-      case Source.GitLab(project)     => uri"https://gitlab.com/api/v4/projects/$project/repository/archive.tar.gz?sha=$sha"
-    }
-    val archive = GZIPInputStream(ByteArrayInputStream(requireOk(url, findToken(repo)._1))).readAllBytes()
-    // Both hosts put everything below one directory named after the repository and the commit.
-    val files = Tar.extract(archive).map(f => f.copy(path = f.path.dropWhile(_ != '/').drop(1)))
-    Snapshot(sha, url.toString, files)
+  /** `ref` is the branch or tag that was just resolved to `sha`, if any. */
+  def downloadRepo(repo: Repository, sha: String, ref: Option[String], wanted: String => Boolean): Snapshot = repo match {
+    case Source.GitHub(owner, name) => downloadTarball(uri"https://codeload.github.com/$owner/$name/tar.gz/$sha", sha, tokens.github, wanted)
+    case Source.GitLab(project) =>
+      val url = uri"https://gitlab.com/api/v4/projects/$project/repository/archive.tar.gz?sha=$sha"
+      downloadTarball(url, sha, tokens.gitlab, wanted)
+    case Source.Git(url) => Snapshot(sha, url, Git.readFiles(url, sha, ref, wanted))
   }
 
-  private def findToken(repo: Repository): (Option[String], String) = repo match {
-    case _: Source.GitHub => (tokens.github, "GITHUB_TOKEN")
-    case _: Source.GitLab => (tokens.gitlab, "GITLAB_TOKEN")
+  /** GitHub and GitLab put everything below one directory named after the repository and the commit. */
+  private def downloadTarball(url: Uri, sha: String, token: Option[String], wanted: String => Boolean): Snapshot = {
+    val archive = GZIPInputStream(ByteArrayInputStream(requireOk(url, token))).readAllBytes()
+    val files   = Tar.extract(archive).map(f => f.copy(path = f.path.dropWhile(_ != '/').drop(1))).filter(f => wanted(f.path))
+    Snapshot(sha, url.toString, files)
   }
 
   def downloadUrl(url: String): Snapshot = {

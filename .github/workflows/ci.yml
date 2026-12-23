@@ -14,8 +14,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: VirtusLab/scala-cli-setup@v1
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang libcurl4-openssl-dev libidn2-dev zlib1g-dev
+        run: sudo apt-get update && sudo apt-get install -y clang libcurl4-openssl-dev libgit2-dev libidn2-dev zlib1g-dev
       - if: runner.os == 'macOS'
-        run: brew install libidn2
+        run: brew install libidn2 libgit2
       - run: make lint test dev
       - run: target/rudy status

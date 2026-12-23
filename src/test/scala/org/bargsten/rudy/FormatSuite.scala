@@ -59,6 +59,10 @@ class FormatSuite extends munit.FunSuite {
     assertEquals(Source.parseWithRef("github:acme/ui@feature/x@1"), Right((repo, Some("feature/x@1"))))
     assertEquals(Source.parseWithRef("github:acme/ui"), Right((repo, None)))
     assertEquals(Source.parseWithRef("https://a.b/@scope/x"), Right((Source.Url("https://a.b/@scope/x"), None)))
+    val ssh = Source.Git("ssh://git@host/a/b.git")
+    assertEquals(Source.parseWithRef("git+ssh://git@host/a/b.git"), Right((ssh, None)))
+    assertEquals(Source.parseWithRef("git+ssh://git@host/a/b.git@feature/x"), Right((ssh, Some("feature/x"))))
+    assert(Source.parse("git+https://me:secret@host/a.git").isLeft)
     assert(Source.parseWithRef("github:acme/ui@").left.exists(_.isInstanceOf[DecodeError]))
   }
 }

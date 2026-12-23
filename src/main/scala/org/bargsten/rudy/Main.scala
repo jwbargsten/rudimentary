@@ -8,7 +8,7 @@ import error.{DecodeError, DomainError}
 object Main {
   @main(doc = "Install a file or directory: rudy add <repository>[@ref] <path> [--to dest], or rudy add <url> [--to dest]")
   def add(
-      @arg(positional = true, doc = "github:<owner>/<repo>[@ref], gitlab:<group>/<project>[@ref] or a URL") source: String,
+      @arg(positional = true, doc = "github:<owner>/<repo>[@ref], gitlab:<group>/<project>[@ref], git+<url>[@ref] or a URL") source: String,
       @arg(doc = "destination, by default the file name; with a trailing / the directory to put it in") to: Option[String],
       @arg(doc = "overwrite existing files") force: Flag,
       @arg(doc = "file or directory inside the repository") path: Leftover[String]

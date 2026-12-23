@@ -8,7 +8,8 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 
 ## Decisions
 
-- No git, neither library nor subprocess. Fetching is plain HTTP.
+- `github:` and `gitlab:` fetch tarballs over HTTP. `git+<url>` reads any repository through libgit2: a bare repository in a
+  temporary directory, files read from its objects. Never a `.git` or checkout in the project, never the git program (tests use it).
 - Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.
 - Refs are resolved to a commit SHA, URLs to a content hash, before anything is written.
 - `install` uses `resolved`, never `requested`.
@@ -18,7 +19,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 
 - `Project.scala`: the commands. Fetch and check everything first, then write.
 - `UpdateAction.scala`: the decision table, a pure function with exhaustive tests.
-- `Upstream.scala`: HTTP. `Tar.scala`, `Sha256.scala`: pure.
+- `Upstream.scala`: fetches a version of a source. `Git.scala` and `src/main/native/rudy_git.c`: all C interop. `Tar.scala`, `Sha256.scala`: pure.
 - `model.scala`, `Manifest.scala`, `Lockfile.scala`, `toml.scala`: data and file formats.
 
 ## Scala Native

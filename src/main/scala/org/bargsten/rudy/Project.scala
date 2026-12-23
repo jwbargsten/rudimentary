@@ -193,7 +193,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   }
 
   private def fetchLatest(dependency: Dependency): Snapshot = dependency.source match {
-    case repo: Repository => upstream.downloadRepo(repo, upstream.resolveRef(repo, dependency.requested.get))
+    case repo: Repository => upstream.downloadRepo(repo, upstream.resolveRef(repo, dependency.requested.get), dependency.requested, dependency.wants)
     case Source.Url(url)  => upstream.downloadUrl(url)
   }
 
@@ -206,7 +206,7 @@ final class Project(root: os.Path, upstream: Upstream) {
           val upstreamPath = dependency.path.getOrElse(os.sub) / f.path.relativeTo(dependency.to)
           f.source == repo && f.resolved == sha && f.requested == dependency.requested && f.incoming.isEmpty && f.upstream == upstreamPath
         }
-        Option.when(!current)(upstream.downloadRepo(repo, sha))
+        Option.when(!current)(upstream.downloadRepo(repo, sha, dependency.requested, dependency.wants))
       case _ => Some(fetchLatest(dependency))
     }
 
@@ -220,7 +220,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private def selectFiles(dependency: Dependency, snapshot: Snapshot): List[(os.SubPath, RemoteFile)] = {
     val path = dependency.path.fold("")(_.toString)
-    val files = snapshot.files.filter(f => dependency.path.isEmpty || f.path == path || f.path.startsWith(s"$path/"))
+    val files = snapshot.files
     if (files.isEmpty) throw NotFoundError(s"${dependency.source}: no file or directory '$path' at ${snapshot.resolved}")
     dependency.source match {
       case _: Source.Url => files.map((dependency.to, _))
@@ -284,8 +284,11 @@ final class Project(root: os.Path, upstream: Upstream) {
       (cache / "base" / f.path, f, f.resolved, f.baseHash) ::
         f.incoming.toList.map(i => (cache / "incoming" / f.path, f, i.resolved, i.hash))
     }
-    val missing   = wanted.filterNot((path, _, _, hash) => hashFile(path).contains(hash))
-    val snapshots = fetchInParallel(missing.map((_, f, resolved, _) => (f.source, resolved)))(upstream.download)
+    val missing = wanted.filterNot((path, _, _, hash) => hashFile(path).contains(hash))
+    val needed  = missing.groupMap((_, f, resolved, _) => (f.source, resolved))((_, f, _, _) => f.upstream.toString)
+    val snapshots = fetchInParallel(needed.keys.toList) { (source, resolved) =>
+      upstream.download(source, resolved, needed((source, resolved)).toSet)
+    }
     val found = missing.map { (path, f, resolved, hash) =>
       val remote = snapshots((f.source, resolved)).files
         .find(r => r.hash == hash && ProjectPath.parse(r.path).contains(f.upstream))

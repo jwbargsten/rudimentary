@@ -139,6 +139,43 @@ class ProjectSuite extends munit.FunSuite {
     assert(s.read("rudy.lock").contains("source = \"gitlab:acme/web/ui\""))
   }
 
+  test("any git repository, without a checkout") {
+    val s      = Setup()
+    val origin = os.temp.dir()
+    def git(args: String*): String =
+      os.proc("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", args).call(cwd = origin, stderr = os.Pipe).out.trim()
+    def commit(files: (String, String)*): String = {
+      files.foreach((path, content) => os.write.over(origin / os.SubPath(path), content, createFolders = true))
+      (origin / "lib" / "run.sh").toIO.setExecutable(true)
+      git("add", ".")
+      git("commit", "-q", "-m", "x")
+      git("rev-parse", "HEAD")
+    }
+    git("init", "-q", "-b", "main")
+    val first = commit("lib/a" -> "1", "lib/deep/run.sh" -> "", "lib/run.sh" -> "run", "other" -> "no")
+    git("tag", "-a", "v1", "-m", "v1")
+    val source = Source.parse(s"git+file://$origin").toTry.get
+
+    def add(ref: Option[String], path: String, to: String) =
+      s.project.add(source, ref, Some(os.SubPath(path)), os.SubPath(to), force = false)
+    add(None, "lib", "lib")
+    add(Some("v1"), "lib/a", "pinned")
+    intercept[NotFoundError](add(Some("nope"), "lib", "x"))
+    intercept[NotFoundError](add(None, "nofile", "x"))
+    assertEquals(os.walk(s.root / "lib").filter(os.isFile).map(_.relativeTo(s.root).toString).toSet, Set("lib/a", "lib/deep/run.sh", "lib/run.sh"))
+    assert((s.root / "lib" / "run.sh").toIO.canExecute && !(s.root / "lib" / "a").toIO.canExecute)
+    assert(!os.walk(s.root).exists(_.last == ".git"))
+    assertEquals(s.project.readStatus().files.map(_.file.resolved).toSet, Set(first))
+
+    commit("lib/a" -> "2")
+    os.remove.all(s.root / ".rudy")
+    os.remove(s.root / "lib" / "a")
+    s.project.install()
+    assertEquals(s.read("lib/a"), "1")
+    s.update()
+    assertEquals((s.read("lib/a"), s.read("pinned")), ("2", "1"))
+  }
+
   test("an unreachable upstream leaves everything as it was") {
     val s = Setup()
     s.remote.push("acme/ui", "main", "sha1", "a" -> "1")
