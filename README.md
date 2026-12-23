@@ -160,6 +160,14 @@ reported as gone until you remove it, and its files are installed again if they 
 `update` exits with 1 when there were conflicts, overwritten or not, or skipped dependencies, `outdated` when there is anything to update. To resolve a conflict that was kept, edit the file, then run
 `rudy resolve`.
 
+## Agent skill
+
+`.claude/skills/rudy` teaches coding agents to work with rudy, above all to resolve conflicts. Track it in a project with rudy itself:
+
+```sh
+rudy add rudy-skill git+ssh://git@github.com/jwbargsten/rudimentary.git .claude/skills/rudy --dst .claude/skills/rudy
+```
+
 ## Building
 
 Needs scala-cli, clang, libcurl, zlib, libidn2 and libgit2 1.7 or newer (`brew install libidn2 libgit2`). `make help` lists the targets.
