@@ -98,7 +98,7 @@ final case class Mapping(src: os.SubPath, dst: os.SubPath, snippet: Snippet = Sn
 }
 
 /** What the user asked for: a named collection of files from one source, one `[[dependency]]` in rudy.toml. */
-final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping]) {
+final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping], onConflict: Option[OnConflict] = None) {
   def findMapping(file: LockedFile): Option[Mapping] = files.find(_.installs(file))
 }
 

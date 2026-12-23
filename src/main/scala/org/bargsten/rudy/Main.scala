@@ -38,21 +38,21 @@ object Main {
   @main(doc = "Restore missing files exactly as locked in rudy.lock")
   def install(): Unit = runCommand(printReports(openProject().install()))
 
-  @main(doc = "Fetch the latest versions. Exits with 1 when conflicts remain")
+  @main(doc = "Fetch the latest versions. Exits with 1 when there were conflicts")
   def update(
-      @arg(doc = "overwrite local changes and restore deleted files") force: Flag,
+      @arg(doc = "in a conflict, take the upstream version. Your version must be committed to git") overwrite: Flag,
+      @arg(doc = "set all files back to upstream: give up all local changes and restore deleted files") reset: Flag,
       @arg(doc = "never overwrite a file") keep: Flag,
       @arg(doc = "limit the update to these dependencies") names: Leftover[String]
   ): Unit = runCommand {
-    val mode = (force.value, keep.value) match {
-      case (true, true)  => throw DecodeError("--force and --keep exclude each other")
-      case (true, false) => UpdateMode.Force
-      case (false, true) => UpdateMode.Keep
-      case _             => UpdateMode.Safe
+    val mode = List(overwrite -> UpdateMode.Overwrite, reset -> UpdateMode.Reset, keep -> UpdateMode.Keep).filter(_._1.value) match {
+      case Nil             => UpdateMode.Safe
+      case List((_, mode)) => mode
+      case _               => throw DecodeError("--overwrite, --reset and --keep exclude each other")
     }
     val reports = openProject().update(names.value.toList, mode)
     printReports(reports)
-    if (reports.exists(_.outcome == "conflict")) sys.exit(1)
+    if (reports.exists(r => r.outcome == "conflict" || r.outcome == Project.Overwritten)) sys.exit(1)
   }
 
   @main(doc = "Show what update would change, without writing anything. Exits with 1 when something is outdated")

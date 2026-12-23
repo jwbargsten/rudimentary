@@ -14,6 +14,11 @@ class UpdateActionSuite extends munit.FunSuite {
     }
 
   verifyMode(UpdateMode.Safe, List(Nothing, KeepLocal, KeepLocal, KeepDeleted), List(Overwrite, Conflict, Overwrite, KeepDeleted))
-  verifyMode(UpdateMode.Force, List(Nothing, Overwrite, Overwrite, Overwrite), List(Overwrite, Overwrite, Overwrite, Overwrite))
+  verifyMode(UpdateMode.Reset, List(Nothing, Overwrite, Overwrite, Overwrite), List(Overwrite, Overwrite, Overwrite, Overwrite))
+  verifyMode(
+    UpdateMode.Overwrite,
+    List(Nothing, KeepLocal, KeepLocal, KeepDeleted),
+    List(Overwrite, OverwriteConflict, Overwrite, KeepDeleted)
+  )
   verifyMode(UpdateMode.Keep, List(Nothing, KeepLocal, KeepLocal, KeepDeleted), List(KeepLocal, KeepLocal, KeepLocal, KeepDeleted))
 }

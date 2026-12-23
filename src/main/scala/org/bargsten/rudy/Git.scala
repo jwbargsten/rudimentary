@@ -13,6 +13,9 @@ private object Libgit2 {
   def git_libgit2_init(): CInt = extern
   def git_error_last(): Ptr[CStruct2[CString, CInt]] = extern
   def git_repository_init(out: Ptr[Handle], path: CString, bare: CUnsignedInt): CInt = extern
+  def git_repository_open_ext(out: Ptr[Handle], path: CString, flags: CUnsignedInt, ceiling: CString): CInt = extern
+  def git_repository_workdir(repo: Handle): CString = extern
+  def git_status_file(flags: Ptr[CUnsignedInt], repo: Handle, path: CString): CInt = extern
   def git_repository_free(repo: Handle): Unit = extern
   def git_revparse_single(out: Ptr[Handle], repo: Handle, spec: CString): CInt = extern
   def git_tree_lookup(out: Ptr[Handle], repo: Handle, id: Handle): CInt = extern
@@ -36,6 +39,7 @@ object Git {
   import Libgit2.*
 
   private val NoRef = 1
+  private val NotFound = -3
   private val ModeTree = 0x4000 // 040000
   private val ModeFile = 0x81a4 // 100644
   private val ModeExecutable = 0x81ed // 100755
@@ -53,6 +57,29 @@ object Git {
       case code  => verifySuccess(url, code)
     }
     fromCString(out)
+  }
+
+  /** Whether the repository around a file holds its present content in the current commit. False outside of a repository. */
+  def isCommitted(file: os.Path): Boolean = Zone {
+    initialized
+    // libgit2 gives the working directory without symlinks.
+    val path = os.Path(file.toNIO.toRealPath())
+    val out = alloc[Handle]()
+    git_repository_open_ext(out, toCString((path / os.up).toString), 0.toUInt, null) match {
+      case NotFound => false
+      case code     =>
+        verifySuccess(file.toString, code)
+        try {
+          val flags = alloc[CUnsignedInt]()
+          val workdir = os.Path(fromCString(git_repository_workdir(!out)))
+          git_status_file(flags, !out, toCString(path.relativeTo(workdir).toString)) match {
+            case NotFound => false
+            case code     =>
+              verifySuccess(file.toString, code)
+              !flags == 0.toUInt
+          }
+        } finally git_repository_free(!out)
+    }
   }
 
   /** The regular files of a commit in the selection. Symlinks and submodules are left out. */

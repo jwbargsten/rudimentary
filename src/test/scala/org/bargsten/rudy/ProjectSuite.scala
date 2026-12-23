@@ -116,7 +116,7 @@ class ProjectSuite extends munit.FunSuite {
     s.remote.push("acme/ui", Main, "sha3", "d/both" -> "3")
     assertEquals(toOutcomes(s.project.update(List("d"), UpdateMode.Keep))("d/both"), "kept, upstream changed")
     assertEquals(s.read("d/both"), "merged")
-    assertEquals(toOutcomes(s.project.update(List("d"), UpdateMode.Force))("d/both"), "updated")
+    assertEquals(toOutcomes(s.project.update(List("d"), UpdateMode.Reset))("d/both"), "updated")
     assertEquals((s.read("d/both"), s.states()("d/both")), ("3", FileState.Clean))
   }
 
@@ -299,6 +299,50 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(s.update(), Map("a" -> "deleted, not restored"))
     s.project.install()
     assertEquals(s.read("a"), "1\n2\n3\n")
+  }
+
+  test("overwrite settles conflicts, if git has the local version") {
+    val s = Setup()
+    def git(args: String*): Unit =
+      os.proc("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", args)
+        .call(cwd = s.root, stderr = os.Pipe)
+    def commit(): Unit = {
+      git("add", "-f", "d")
+      git("commit", "-q", "-m", "x")
+    }
+    def push(sha: String, both: String): Unit =
+      s.remote.push("acme/ui", Main, sha, "d/both" -> both, "d/clean" -> both, "d/mine" -> "1", "d/deleted" -> both)
+    push("sha1", "1")
+    s.add("d", repo, main, "d" -> "d")
+    s.write("d/both", "local")
+    s.write("d/mine", "local")
+    os.remove(s.root / "d" / "deleted")
+    push("sha2", "2")
+    def overwrite(): Map[String, String] = toOutcomes(s.project.update(Nil, UpdateMode.Overwrite))
+
+    // No repository, not tracked, only staged, changed after the commit.
+    intercept[ForbiddenError](overwrite())
+    git("init", "-q")
+    intercept[ForbiddenError](overwrite())
+    git("add", "d")
+    intercept[ForbiddenError](overwrite())
+    commit()
+    s.write("d/both", "local 2")
+    intercept[ForbiddenError](overwrite())
+    assertEquals((s.read("d/both"), s.read("d/clean")), ("local 2", "1"))
+
+    commit()
+    assertEquals(s.update()("d/both"), "conflict")
+    s.write("rudy.toml", "on_conflict = \"overwrite\"\n" + s.read("rudy.toml"))
+    val outcomes = Map("d/both" -> Project.Overwritten, "d/clean" -> "clean", "d/mine" -> "modified, no upstream change")
+    assertEquals(s.update(), outcomes + ("d/deleted" -> "deleted, not restored"))
+    assertEquals((s.read("d/both"), s.read("d/mine"), s.states()("d/both")), ("2", "local", FileState.Clean))
+
+    // The overwritten file is as good as upstream, it needs no commit to follow the next version.
+    push("sha3", "3")
+    assertEquals(s.update()("d/both"), "updated")
+    assertEquals(toOutcomes(s.project.update(Nil, UpdateMode.Reset))("d/deleted"), "updated")
+    assertEquals((s.read("d/mine"), s.read("d/deleted")), ("1", "3"))
   }
 
   test("GitLab projects in nested groups") {

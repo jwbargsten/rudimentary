@@ -65,7 +65,7 @@ class FormatSuite extends munit.FunSuite {
       Right(both.replace("\"src/icons\" }\n", "\"src/icons\" },\n  { src = \"card.tsx\", dst = \"src/card.tsx\" },\n"))
     )
     val tools = Dependency("tools", Source.Local("../shared"), Version.Default, List(mapping("a", "a"), mapping("b c", "b")))
-    assertEquals(Manifest.append(both, tools).flatMap(Manifest.parse).map(_.find(_.name == "tools")), Right(Some(tools)))
+    assertEquals(Manifest.append(both, tools).flatMap(Manifest.parse).map(_.dependencies.find(_.name == "tools")), Right(Some(tools)))
 
     val range = LineRange(Bound.Line(2), Some(Bound.Count(3)))
     val blocks = List(
@@ -81,6 +81,17 @@ class FormatSuite extends munit.FunSuite {
     val inline = "[[dependency]]\nname = \"ui\"\nsource = \"github:acme/ui\"\nfiles = [{ src = \"a\", dst = \"a\" }]\n"
     assert(Manifest.parse(inline).isRight)
     assert(Manifest.addFiles(inline, "ui", List(mapping("b", "b"))).isLeft)
+  }
+
+  test("the setting of a dependency wins over the one for all") {
+    val text = s"on_conflict = \"overwrite\"\n\n$ui\n${hello}on_conflict = \"keep\"\n"
+    val manifest = Manifest.parse(text).toTry.get
+    assertEquals(manifest.chooseMode("ui", UpdateMode.Safe), UpdateMode.Overwrite)
+    assertEquals(manifest.chooseMode("hello", UpdateMode.Safe), UpdateMode.Safe)
+    assertEquals(manifest.chooseMode("hello", UpdateMode.Overwrite), UpdateMode.Overwrite)
+    assertEquals(manifest.chooseMode("ui", UpdateMode.Keep), UpdateMode.Keep)
+    assertEquals(Manifest.remove(text, "ui").map(_.takeWhile(_ != '\n')), Right("on_conflict = \"overwrite\""))
+    assert(Manifest.addFiles(text, "ui", List(mapping("b", "b"))).isRight)
   }
 
   test("bad manifests are rejected") {
@@ -104,6 +115,7 @@ class FormatSuite extends munit.FunSuite {
       "block as text" -> (hello + "block = \"yes\"\n"),
       "bad range" -> (hello + "range = [5, 3]\n"),
       "range is no list" -> (hello + "range = 5\n"),
+      "bad on_conflict" -> (hello + "on_conflict = \"merge\"\n"),
       "bad indent" -> (hello + "indent = \"x\"\n"),
       "branch of a URL" -> (hello + "branch = \"main\"\n"),
       "bad name" -> hello.replace("\"hello\"", "\"a b\""),

@@ -16,7 +16,7 @@ rudy add ignores https://example.com/scala.gitignore --dst .gitignore --block   
 
 rudy status [--json]
 rudy outdated [name...]         # what update would change, writes nothing
-rudy update [name...] [--force|--keep]
+rudy update [name...] [--overwrite|--reset|--keep]
 rudy install                    # restore missing files exactly as locked
 rudy diff <name|file>           # base→local and base→incoming
 rudy resolve <name|file>        # the files on disk now build on the incoming version
@@ -100,8 +100,28 @@ A source file that changes outside the range counts as unchanged.
 | changed | changed | conflict: the file stays, the new version goes to `.rudy/incoming/` (`.rudy/blocks/<name>/incoming/` for a block) |
 | deleted | any | keep deleted, report it |
 
-A file that already equals the new upstream version is simply recorded. `--force` always overwrites, `--keep` never does.
-`update` exits with 1 when conflicts remain, `outdated` when there is anything to update. To resolve a conflict, edit the file, then run
+A file that already equals the new upstream version is simply recorded.
+
+| Option | Effect |
+|---|---|
+| `--overwrite` | in a conflict, take the upstream version. Other local changes stay, deleted files stay deleted |
+| `--reset` | set everything back to upstream: all local changes are lost, deleted files come back |
+| `--keep` | never write over an existing file |
+
+With `--overwrite`, git takes over: compare with `git diff`, take your lines back with `git checkout -p`, and commit. There is nothing to
+`rudy resolve`. Before anything is written, rudy checks that your version of each conflicting file is committed, and stops if not.
+To make it the default, set `on_conflict` at the top of `rudy.toml`, in a `[[dependency]]`, or both. The setting of the dependency wins over
+the one at the top, and an option on the command line wins over both.
+
+```toml
+on_conflict = "overwrite" # or "keep", the default: your file stays
+
+[[dependency]]
+name = "ui"
+on_conflict = "keep"
+```
+
+`update` exits with 1 when there were conflicts, overwritten or not, `outdated` when there is anything to update. To resolve a conflict that was kept, edit the file, then run
 `rudy resolve`.
 
 ## Building

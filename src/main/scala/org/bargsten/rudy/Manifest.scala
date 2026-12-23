@@ -3,17 +3,30 @@ package org.bargsten.rudy
 import error.DecodeError
 import TomlTable.quote
 
+final case class Manifest(onConflict: Option[OnConflict], dependencies: List[Dependency]) {
+
+  /** An option on the command line wins, then the setting of the dependency, then the one for all. */
+  def chooseMode(name: String, option: UpdateMode): UpdateMode = {
+    val setting = dependencies.find(_.name == name).flatMap(_.onConflict).orElse(onConflict)
+    if (option == UpdateMode.Safe && setting.contains(OnConflict.Overwrite)) UpdateMode.Overwrite else option
+  }
+}
+
 /** rudy.toml belongs to the user, so edits change only the affected lines and keep comments. */
 object Manifest {
   private val Header = "[[dependency]]"
-  private val keys = Set("name", "source", "dst", "files") ++ Version.keys ++ Snippet.keys
+  private val keys = Set("name", "source", "dst", "files", "on_conflict") ++ Version.keys ++ Snippet.keys
 
-  def parse(text: String): Either[DecodeError, List[Dependency]] = for {
-    root <- TomlTable.parse(Project.ManifestName, text, Set("dependency"))
+  def parse(text: String): Either[DecodeError, Manifest] = for {
+    root <- TomlTable.parse(Project.ManifestName, text, Set("dependency", "on_conflict"))
+    onConflict <- parseOnConflict(root)
     tables <- root.findTables("dependency", keys)
     dependencies <- TomlTable.traverse(tables)(parseDependency)
     _ <- verifyDistinct(dependencies)
-  } yield dependencies.sortBy(_.name)
+  } yield Manifest(onConflict, dependencies.sortBy(_.name))
+
+  private def parseOnConflict(table: TomlTable): Either[DecodeError, Option[OnConflict]] =
+    table.findString("on_conflict").flatMap(v => TomlTable.traverse(v.toList)(OnConflict.parse)).map(_.headOption)
 
   private def parseDependency(table: TomlTable): Either[DecodeError, Dependency] = for {
     name <- table.requireString("name")
@@ -26,7 +39,8 @@ object Manifest {
     files <- table.findTables("files", Set("src", "dst") ++ Snippet.keys)
     mappings <- parseMappings(name, table, dst, files)
     dependency <- Dependency.of(name, source, version, mappings)
-  } yield dependency
+    onConflict <- parseOnConflict(table)
+  } yield dependency.copy(onConflict = onConflict)
 
   private def parseMappings(
       name: String,
@@ -119,6 +133,6 @@ object Manifest {
     for {
       old <- parse(before)
       edited <- parse(after)
-      _ <- Either.cond(edited == expected(old).sortBy(_.name), (), notEditable)
+      _ <- Either.cond(edited == old.copy(dependencies = expected(old.dependencies).sortBy(_.name)), (), notEditable)
     } yield after
 }

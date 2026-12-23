@@ -37,6 +37,9 @@ object Project {
   val LockfileName = "rudy.lock"
   val CacheDir = ".rudy"
 
+  /** The outcome of `update` when a conflict was settled by the new upstream version. */
+  val Overwritten = "overwritten, compare with git diff"
+
   private val ParallelDownloads = 8
 }
 
@@ -52,12 +55,12 @@ final class Project(root: os.Path, upstream: Upstream) {
   def add(name: String, source: Source, version: Version, files: List[Mapping], force: Boolean): List[Report] = withLock {
     val text = readIfExists(manifestPath)
     val wanted = Dependency.of(name, source, version, files).toTry.get
-    val (dependency, edited) = Manifest.parse(text).toTry.get.find(_.name == name) match {
+    val (dependency, edited) = Manifest.parse(text).toTry.get.dependencies.find(_.name == name) match {
       case None           => (wanted, Manifest.append(text, wanted).toTry.get)
       case Some(existing) => (extendDependency(existing, wanted), Manifest.addFiles(text, name, files).toTry.get)
     }
     val steps = planSteps(dependency, fetchLatest(dependency), loadLockfile(), readClock())
-    if (!force) verifyCanCreate(steps)
+    if (!force) verifyCanCreate(steps, "--force")
     val installed = steps.map(s => writeUpstream(s.latest, s.remote))
     saveLockfile(loadLockfile().filterNot(f => installed.exists(_.target == f.target)) ++ installed)
     os.write.over(manifestPath, edited)
@@ -87,11 +90,13 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   def update(names: List[String], mode: UpdateMode): List[Report] = withLock {
     val plan = planUpdate(names, mode)
-    if (mode != UpdateMode.Force) verifyCanCreate(plan.steps.filter(_.current.isEmpty))
+    val manifest = readManifest()
+    if (mode != UpdateMode.Reset) verifyCanCreate(plan.steps.filter(_.current.isEmpty), "--reset")
+    verifyCommitted(plan.steps, manifest, mode)
     val updated = plan.steps.map { step =>
       step.current match {
         case None          => (writeUpstream(step.latest, step.remote), Report.of(step.latest, "added"))
-        case Some(current) => updateFile(current, step.latest, step.remote, mode)
+        case Some(current) => updateFile(current, step.latest, step.remote, manifest.chooseMode(step.latest.name, mode))
       }
     }
     plan.orphaned.foreach(clearCache)
@@ -149,9 +154,10 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def updateFile(current: LockedFile, latest: LockedFile, remote: RemoteFile, mode: UpdateMode): (LockedFile, Report) = {
     val local = hashLocal(current)
     val (file, outcome) = UpdateAction.decide(current.baseHash, local, latest.baseHash, mode) match {
-      case UpdateAction.Overwrite   => (writeUpstream(latest, remote), "updated")
-      case UpdateAction.Nothing     => (settle(latest), "clean")
-      case UpdateAction.KeepDeleted =>
+      case UpdateAction.Overwrite         => (writeUpstream(latest, remote), "updated")
+      case UpdateAction.OverwriteConflict => (writeUpstream(latest, remote), Overwritten)
+      case UpdateAction.Nothing           => (settle(latest), "clean")
+      case UpdateAction.KeepDeleted       =>
         // Another range has another base, which the deleted file never had.
         (if (current.snippet == latest.snippet) current else settle(latest), "deleted, not restored")
       case UpdateAction.KeepLocal if latest.baseHash == current.baseHash =>
@@ -281,7 +287,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   /** None when all files of the dependency are already locked at the latest commit. */
   private def fetchIfChanged(dependency: Dependency, locked: List[LockedFile], mode: UpdateMode): Option[Snapshot] =
     dependency.source match {
-      case repo: Repository if mode != UpdateMode.Force =>
+      case repo: Repository if mode != UpdateMode.Reset =>
         val sha = upstream.resolveVersion(repo, dependency.version)
         def isLatest(f: LockedFile): Boolean =
           f.source == repo && f.version == dependency.version && f.resolved == sha && f.incoming.isEmpty &&
@@ -327,12 +333,27 @@ final class Project(root: os.Path, upstream: Upstream) {
       }
     }
 
-  private def verifyCanCreate(steps: List[Step]): Unit = {
+  /** Git is the only place where the overwritten version survives, so it must be there. */
+  private def verifyCommitted(steps: List[Step], manifest: Manifest, mode: UpdateMode): Unit = {
+    val overwritten = for {
+      step <- steps
+      current <- step.current
+      action = UpdateAction.decide(current.baseHash, hashLocal(current), step.latest.baseHash, manifest.chooseMode(step.latest.name, mode))
+      if action == UpdateAction.OverwriteConflict
+    } yield current.path
+    val unsaved = overwritten.distinct.filterNot(p => Git.isCommitted(root / p))
+    if (unsaved.nonEmpty)
+      throw ForbiddenError(
+        s"would overwrite changes that are not committed to git: ${unsaved.mkString(", ")} (commit them first, or use --keep)"
+      )
+  }
+
+  private def verifyCanCreate(steps: List[Step], option: String): Unit = {
     // An empty pair of markers shows where the user wants the block.
     def isFree(step: Step): Boolean =
       readLocal(step.latest).forall(c => toHash(c) == step.remote.hash || (step.latest.snippet.isBlock && c.isEmpty))
     val existing = steps.filterNot(isFree).map(_.latest.path)
-    if (existing.nonEmpty) throw ForbiddenError(s"already exists with other content: ${existing.mkString(", ")} (--force overwrites)")
+    if (existing.nonEmpty) throw ForbiddenError(s"already exists with other content: ${existing.mkString(", ")} ($option overwrites)")
   }
 
   private def verifyLockfileCurrent(dependencies: List[Dependency], locked: List[LockedFile]): Unit = {
@@ -470,7 +491,9 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private def toHash(content: Array[Byte]): String = s"sha256:${Sha256.toHex(content)}"
 
-  private def loadManifest(): List[Dependency] = Manifest.parse(readIfExists(manifestPath)).toTry.get
+  private def readManifest(): Manifest = Manifest.parse(readIfExists(manifestPath)).toTry.get
+
+  private def loadManifest(): List[Dependency] = readManifest().dependencies
 
   private def loadLockfile(): List[LockedFile] = Lockfile.parse(readIfExists(lockfilePath)).toTry.get
 
