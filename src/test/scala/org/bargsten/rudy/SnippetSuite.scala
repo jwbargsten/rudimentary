@@ -51,7 +51,7 @@ class SnippetSuite extends munit.FunSuite {
 
     for (damaged <- List("# >>> rudy:ci\n", "# <<< rudy:ci\n# >>> rudy:ci\n", block + block))
       intercept[ForbiddenError](Block.read(damaged, "ci", path))
-    intercept[ForbiddenError](Block.write("", "ci", path, block, snippet))
+    intercept[ForbiddenError](Block.verifyContent(block, "ci", path))
   }
 
   test("comment styles") {

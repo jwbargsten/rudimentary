@@ -9,11 +9,7 @@ import sttp.model.{StatusCode, Uri}
 import error.{NotFoundError, UpstreamError}
 
 /** Files of a source at one moment. Paths are relative to the source's root. `isFile` marks a source that is itself one file. */
-final case class Snapshot(commit: Option[String], url: String, files: List[RemoteFile], isFile: Boolean) {
-
-  /** Without commits, the content hash is the version. */
-  def resolve(file: RemoteFile): String = commit.getOrElse(file.hash)
-}
+final case class Snapshot(commit: Option[String], files: List[RemoteFile], isFile: Boolean)
 
 /** The files and directories to read from a source. An empty path means everything. */
 final case class Selection(paths: List[os.SubPath]) {
@@ -51,8 +47,8 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
   }
 
   /** Only commits can be asked for by version: for other sources, callers compare the hash with what they expect. */
-  def download(source: Source, resolved: String, selection: Selection): Snapshot = source match {
-    case repo: Repository   => downloadRepo(repo, resolved, None, selection)
+  def download(source: Source, resolved: Option[String], selection: Selection): Snapshot = source match {
+    case repo: Repository   => downloadRepo(repo, resolved.getOrElse(resolveVersion(repo, Version.Default)), None, selection)
     case Source.Url(url)    => downloadUrl(url)
     case Source.Local(path) => readLocal(path, selection)
   }
@@ -64,7 +60,7 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
     case Source.GitLab(project) =>
       val url = uri"https://gitlab.com/api/v4/projects/$project/repository/archive.tar.gz?sha=$sha"
       downloadTarball(url, sha, tokens.gitlab, selection)
-    case Source.Git(url) => Snapshot(Some(sha), url, Git.readFiles(url, sha, version.map(_.toRefName), selection), isFile = false)
+    case Source.Git(url) => Snapshot(Some(sha), Git.readFiles(url, sha, version.map(_.toRefName), selection), isFile = false)
   }
 
   /** Symlinks and `.git` are left out, as they are from repositories. */
@@ -73,13 +69,14 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
     def readFile(file: os.Path, name: String): RemoteFile = RemoteFile(name, os.read.bytes(file), file.toIO.canExecute)
 
     if (!os.exists(source)) throw NotFoundError(s"$path does not exist")
-    else if (os.isFile(source)) Snapshot(None, path, List(readFile(source, source.last)), isFile = true)
+    else if (os.isFile(source)) Snapshot(None, List(readFile(source, source.last)), isFile = true)
     else {
       val starts = selection.paths.map(source / _).filter(os.exists(_))
       val files = starts
         .flatMap(start => if (os.isDir(start)) os.walk(start, skip = _.last == ".git") else List(start))
         .filter(os.isFile(_, followLinks = false))
-      Snapshot(None, path, files.map(f => readFile(f, f.subRelativeTo(source).toString)), isFile = false)
+        .distinct
+      Snapshot(None, files.map(f => readFile(f, f.subRelativeTo(source).toString)), isFile = false)
     }
   }
 
@@ -87,14 +84,14 @@ final class Upstream(root: os.Path, backend: SyncBackend, tokens: Tokens) {
   private def downloadTarball(url: Uri, sha: String, token: Option[String], selection: Selection): Snapshot = {
     val archive = GZIPInputStream(ByteArrayInputStream(requireOk(url, token))).readAllBytes()
     val files = Tar.extract(archive).map(f => f.copy(path = f.path.dropWhile(_ != '/').drop(1))).filter(f => selection.includes(f.path))
-    Snapshot(Some(sha), url.toString, files, isFile = false)
+    Snapshot(Some(sha), files, isFile = false)
   }
 
   def downloadUrl(url: String): Snapshot = {
     val target = Uri.parse(url).fold(message => throw NotFoundError(s"$url: $message"), identity)
     val name = target.path.lastOption.filter(_.nonEmpty).getOrElse("index")
     val file = RemoteFile(name, requireOk(target, None), executable = false)
-    Snapshot(None, url, List(file), isFile = true)
+    Snapshot(None, List(file), isFile = true)
   }
 
   private def requireOk(url: Uri, token: Option[String]): Array[Byte] = get(url, token) match {

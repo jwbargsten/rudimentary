@@ -94,12 +94,56 @@ object Version {
 final case class Mapping(src: os.SubPath, dst: os.SubPath, snippet: Snippet = Snippet.Whole) {
 
   /** Files at the same place exclude each other, unless they are blocks of different dependencies. */
-  def installs(file: LockedFile): Boolean = file.path.startsWith(dst) && file.snippet.isBlock == snippet.isBlock
+  def installs(file: LockedFile): Boolean = file.path.startsWith(dst) && file.isBlock == snippet.isBlock
+
+  /** Whether a version was read from `src`. A source that is itself a file has no paths. */
+  def provides(path: os.SubPath, version: LockedVersion): Boolean =
+    (src == os.sub && path == dst) || version.upstream == src / path.relativeTo(dst)
+
+  def hasSamePaths(other: Mapping): Boolean = src == other.src && dst == other.dst
+
+  /** Keys and values as TOML. */
+  def toFields: List[(String, String)] =
+    Option.when(src != os.sub)("src" -> TomlTable.quote(src.toString)).toList ++
+      (("dst" -> TomlTable.quote(dst.toString)) :: snippet.toFields(dst))
+}
+
+object Mapping {
+  val keys: Set[String] = Set("src", "dst") ++ Snippet.keys
+
+  given Ordering[Mapping] = Ordering.by(m => (m.src.toString, m.dst.toString))
+
+  def parse(table: TomlTable): Either[DecodeError, Mapping] = for {
+    src <- table.findString("src").flatMap(v => TomlTable.traverse(v.toList)(ProjectPath.parse)).map(_.headOption.getOrElse(os.sub))
+    dst <- table.requireString("dst").flatMap(ProjectPath.parseDestination)
+    snippet <- Snippet.parse(table, dst)
+  } yield Mapping(src, dst, snippet)
 }
 
 /** What the user asked for: a named collection of files from one source, one `[[dependency]]` in rudy.toml. */
 final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping], onConflict: Option[OnConflict] = None) {
   def findMapping(file: LockedFile): Option[Mapping] = files.find(_.installs(file))
+
+  /** Whether the lockfile has what is asked for here, at whatever commit. Other dependencies in it are ignored. */
+  def isLockedIn(lockfile: Lockfile): Boolean = {
+    val locked = lockfile.files.filter(_.name == name)
+    val empty = lockfile.empty.filter(_.name == name)
+    def isRequested(origin: Origin): Boolean = origin.source == source && origin.version == version
+    locked.forall { f =>
+      isRequested(f.latest.origin) && findMapping(f).exists(m => m.snippet == f.latest.snippet && m.provides(f.path, f.latest))
+    } &&
+    empty.forall(e => isRequested(e.origin) && files.contains(e.mapping)) &&
+    files.forall(m => locked.exists(m.installs) || empty.exists(_.mapping == m))
+  }
+
+  /** Whether files were installed from an entry before, at whatever version. Otherwise a path without files is a typo. */
+  def wasInstalled(mapping: Mapping, lockfile: Lockfile): Boolean =
+    wasEmpty(mapping, lockfile) || lockfile.files.exists { f =>
+      mapping.installs(f) && (f.base :: f.incoming.toList).exists(v => v.origin.source == source && mapping.provides(f.path, v))
+    }
+
+  def wasEmpty(mapping: Mapping, lockfile: Lockfile): Boolean =
+    lockfile.empty.exists(e => e.origin.source == source && e.mapping.hasSamePaths(mapping))
 }
 
 object Dependency {
@@ -109,7 +153,7 @@ object Dependency {
     case _: Source.Url if files.exists(_.src != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'target'"))
     case _: (Source.Url | Source.Local) if version != Version.Default =>
       Left(DecodeError(s"$name: only repositories have branches, tags and refs"))
-    case _ => Right(Dependency(name, source, version, files.sortBy(m => (m.src.toString, m.dst.toString))))
+    case _ => Right(Dependency(name, source, version, files.sorted))
   }
 }
 
@@ -127,45 +171,41 @@ object ProjectPath {
     parse(v).filterOrElse(dest => !reserved(dest.segments.head), DecodeError(s"cannot install to '$v': reserved"))
 }
 
-/** A newer upstream version that conflicts with local changes. */
-final case class Incoming(resolved: String, url: String, fetchedAt: Instant, hash: String)
+/** Where a version came from. `resolved` is the commit. Sources without commits have none: the hash of each file is the version. */
+final case class Origin(source: Source, version: Version, resolved: Option[String], fetchedAt: Instant)
 
-final case class LockedFile(
-    name: String,
-    path: os.SubPath,
-    source: Source,
-    version: Version,
-    resolved: String,
-    upstream: os.SubPath,
-    url: String,
-    fetchedAt: Instant,
-    baseHash: String,
-    localHash: String,
-    incoming: Option[Incoming],
-    snippet: Snippet = Snippet.Whole,
-    empty: Boolean = false
-) {
+/** All it takes to fetch the same content again. The hash is that of the text after `range` and `indent`. */
+final case class LockedVersion(origin: Origin, upstream: os.SubPath, hash: String, snippet: Snippet) {
 
-  /** What is installed: a whole file, or the block of a dependency in a file. */
-  def target: (os.SubPath, Option[String]) = (path, Option.when(snippet.isBlock)(name))
-
-  def state: FileState = FileState.of(this, Some(localHash))
+  /** The commit or content hash, for messages. */
+  def label: String = origin.resolved.getOrElse(hash).stripPrefix("sha256:").take(8)
 }
 
+/** `base` is the version the file on disk builds on, `incoming` a newer one that conflicts with local changes. */
+final case class LockedFile(name: String, path: os.SubPath, base: LockedVersion, incoming: Option[LockedVersion]) {
+  def isBlock: Boolean = base.snippet.isBlock
+
+  def latest: LockedVersion = incoming.getOrElse(base)
+
+  /** What is installed: a whole file, or the block of a dependency in a file. */
+  def target: (os.SubPath, Option[String]) = (path, Option.when(isBlock)(name))
+}
+
+/** An entry of rudy.toml with nothing left upstream at `origin`. */
+final case class EmptyEntry(name: String, origin: Origin, mapping: Mapping)
+
 enum FileState {
-  case Clean, Modified, Conflict, Deleted, Empty
+  case Clean, Modified, Conflict, Deleted
 
   def label: String = toString.toLowerCase
 }
 
 object FileState {
   def of(file: LockedFile, localHash: Option[String]): FileState =
-    if (file.empty) Empty
-    else if (file.incoming.nonEmpty) Conflict
-    else
-      localHash match {
-        case None                => Deleted
-        case Some(file.baseHash) => Clean
-        case Some(_)             => Modified
-      }
+    localHash match {
+      case None                                 => Deleted
+      case _ if file.incoming.nonEmpty          => Conflict
+      case Some(hash) if hash == file.base.hash => Clean
+      case Some(_)                              => Modified
+    }
 }

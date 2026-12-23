@@ -111,7 +111,7 @@ class ProjectSuite extends munit.FunSuite {
     s.project.resolve("d")
     intercept[NotFoundError](s.project.resolve("d/both"))
     assertEquals(s.states()("d/both"), FileState.Modified)
-    assertEquals(s.update()("d/both"), "modified, no upstream change")
+    assertEquals(s.update()("d/both"), "modified")
 
     s.remote.push("acme/ui", Main, "sha3", "d/both" -> "3")
     assertEquals(toOutcomes(s.project.update(List("d"), UpdateMode.Keep))("d/both"), "kept, upstream changed")
@@ -145,7 +145,7 @@ class ProjectSuite extends munit.FunSuite {
     s.add("ui", repo, main, "a" -> "a")
     s.add("ui", repo, Version.Default, "b" -> "b")
     s.add("other", repo, main, "c" -> "c")
-    assertEquals(s.project.readStatus().files.map(f => f.file.name -> f.file.version).toSet, Set("ui" -> main, "other" -> main))
+    assertEquals(s.project.readStatus().files.map(f => f.file.name -> f.file.base.origin.version).toSet, Set("ui" -> main, "other" -> main))
     intercept[ForbiddenError](s.add("ui", repo, Version.Tag("v1"), "c" -> "d"))
     intercept[ForbiddenError](s.add("ui", Source.GitHub("acme", "x"), main, "c" -> "d"))
 
@@ -194,7 +194,7 @@ class ProjectSuite extends munit.FunSuite {
 
     s.remote.serveUrl("https://example.com/a", "2")
     s.update("a")
-    assert(s.project.readStatus().files.find(_.file.name == "a").get.file.fetchedAt.toString > old)
+    assert(s.project.readStatus().files.find(_.file.name == "a").get.file.base.origin.fetchedAt.toString > old)
   }
 
   test("local directories and files") {
@@ -206,6 +206,9 @@ class ProjectSuite extends munit.FunSuite {
     (s.shared / "ci" / "run.sh").toIO.setExecutable(true)
     s.add("ci", Source.Local("../shared"), Version.Default, "ci" -> "ci")
     s.add("one", Source.Local("../shared/one.txt"), Version.Default, "" -> "docs/one.txt")
+    s.add("twice", Source.Local("../shared"), Version.Default, "ci" -> "t1", "ci/run.sh" -> "t2")
+    assertEquals(s.states().keySet, Set("ci/run.sh", "docs/one.txt", "t1/run.sh", "t2"))
+    s.project.remove("twice", force = false)
     intercept[NotFoundError](s.add("x", Source.Local("../nope"), Version.Default, "" -> "x"))
     intercept[NotFoundError](s.add("x", Source.Local("../shared/one.txt"), Version.Default, "one.txt" -> "x"))
     assertEquals(s.states(), Map("ci/run.sh" -> FileState.Clean, "docs/one.txt" -> FileState.Clean))
@@ -388,7 +391,7 @@ class ProjectSuite extends munit.FunSuite {
     )
     assert((s.root / "lib" / "run.sh").toIO.canExecute && !(s.root / "lib" / "a").toIO.canExecute)
     assert(!os.walk(s.root).exists(_.last == ".git"))
-    assertEquals(s.project.readStatus().files.map(_.file.resolved).toSet, Set(first))
+    assertEquals(s.project.readStatus().files.map(_.file.base.origin.resolved).distinct, List(Option(first)))
 
     commit("lib/a" -> "2")
     git("branch", "-f", "same")
@@ -452,25 +455,112 @@ class ProjectSuite extends munit.FunSuite {
 
     // The entries still in rudy.toml do no harm.
     val gone = "gone upstream, still listed in rudy.toml"
-    val stale = Map("a" -> gone, "one" -> gone, "dir/x" -> gone, "mine" -> gone, "dir/Mine" -> gone)
+    val stale = Map("a" -> gone, "one" -> gone, "mine" -> gone, "dir" -> gone)
     assertEquals(s.outdated(), Map.empty)
     val again = s.project.update(Nil, UpdateMode.Safe)
     assertEquals((toOutcomes(again), again.exists(_.problem)), (stale + ("stays" -> "clean"), false))
     assertEquals(toOutcomes(s.project.install()), Map("stays" -> "clean"))
-    assertEquals((s.states()("a"), s.states()("stays")), (FileState.Empty, FileState.Clean))
+    assertEquals(s.project.readStatus().empty.map(_.mapping.dst.toString).toSet, stale.keySet)
     assertEquals(s.read("mine"), "local")
 
-    // What comes back is installed again, and a modified copy gets the usual treatment.
+    // What comes back is installed again. A modified copy stays.
     s.remote.push("acme/ui", Main, "sha3", "stays" -> "2", "a" -> "3", "mine" -> "3")
-    assertEquals(s.update("ui"), stale - "one" ++ Map("a" -> "added", "mine" -> "conflict", "stays" -> "clean"))
+    val back = s.project.update(List("ui"), UpdateMode.Safe)
+    assertEquals(back.filter(_.problem).map(_.outcome), List("back upstream, your copy kept: compare with rudy diff"))
+    assertEquals(toOutcomes(back) - "mine", Map("a" -> "added", "stays" -> "clean", "dir" -> gone))
+    assertEquals((s.read("mine"), s.states()("mine")), ("local", FileState.Modified))
     s.write("rudy.toml", s.read("rudy.toml").replace("  { src = \"dir\", dst = \"dir\" },\n", ""))
     assertEquals(s.update("ui").keySet, Set("a", "mine", "stays"))
     s.project.remove("one", force = false)
-    assertEquals(s.states().keySet, Set("a", "mine", "stays"))
+    assertEquals(s.project.readStatus().empty, Nil)
 
     val r = setup()
     r.project.update(Nil, UpdateMode.Reset)
     assertEquals(os.walk(r.root).filter(os.isFile).map(_.last).filterNot(_.startsWith("rudy.")).toSet - ".gitignore" - "lock", Set("stays"))
+  }
+
+  test("a file that is missing in one version comes back with the other") {
+    val s = Setup()
+    s.remote.push("acme/ui", "refs/tags/v1", "sha1", "a" -> "1", "b" -> "1")
+    s.remote.push("acme/ui", "refs/tags/v2", "sha2", "a" -> "2")
+    s.add("ui", repo, Version.Tag("v1"), "a" -> "a", "b" -> "b")
+    def setTag(from: String, to: String): Unit = s.write("rudy.toml", s.read("rudy.toml").replace(from, to))
+    setTag("v1", "v2")
+    assertEquals(s.update()("b"), "deleted, no longer upstream")
+    assertEquals(toOutcomes(s.project.install()), Map("a" -> "clean"))
+    setTag("v2", "v1")
+    assertEquals(s.update(), Map("a" -> "updated", "b" -> "added"))
+  }
+
+  test("an edited src is a new version") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "A", "b" -> "B")
+    s.add("ui", repo, main, "a" -> "x")
+    s.write("rudy.toml", s.read("rudy.toml").replace("src = \"a\"", "src = \"b\""))
+    intercept[ForbiddenError](s.project.install())
+    assertEquals(toOutcomes(s.project.update(Nil, UpdateMode.Keep)), Map("x" -> "kept, upstream changed"))
+    assertEquals(s.outdated().keySet, Set("x"))
+    assertEquals((s.update(), s.read("x")), (Map("x" -> "updated"), "B"))
+  }
+
+  test("a conflict can be resolved without the cache and the old version") {
+    val s = Setup()
+    for (n <- List("a", "b")) {
+      s.remote.serveUrl(s"https://example.com/$n", "1")
+      s.add(n, Source.Url(s"https://example.com/$n"), Version.Default, "" -> n)
+      s.write(n, "local")
+      s.remote.serveUrl(s"https://example.com/$n", "2")
+    }
+    s.update()
+    os.remove.all(s.root / ".rudy")
+    assertEquals(toOutcomes(s.project.install()), Map("a" -> "conflict", "b" -> "conflict"))
+    s.project.resolve("a")
+    assertEquals(s.states()("a"), FileState.Modified)
+    // Deleting a file settles its conflict too.
+    os.remove(s.root / "b")
+    assertEquals(s.states()("b"), FileState.Deleted)
+    assertEquals(toOutcomes(s.project.resolve("b")), Map("b" -> "resolved, deleted"))
+  }
+
+  test("a source with markers of its own skips only its dependency") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1")
+    s.add("a", repo, main, "a" -> "a")
+    val snippet = Snippet.of(None, None, true, Some("#"), os.SubPath("c")).toTry.get
+    s.project.add("b", repo, main, List(Mapping(os.SubPath("b"), os.SubPath("c"), snippet)), force = false)
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "b" -> "# >>> rudy:b\n")
+    assert(s.update()("b").startsWith("skipped, "))
+    assertEquals(s.states(), Map("a" -> FileState.Clean, "c" -> FileState.Clean))
+    assertEquals(s.read("a"), "2")
+  }
+
+  test("renames in case, and between file and directory") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "d/Button" -> "1", "d/x/a" -> "1", "d/y" -> "1")
+    s.add("d", repo, main, "d" -> "d")
+    s.remote.push("acme/ui", Main, "sha2", "d/button" -> "2", "d/x" -> "2", "d/y/a" -> "2")
+    s.update()
+    assertEquals(os.walk(s.root / "d").filter(os.isFile).map(_.relativeTo(s.root).toString).toSet, Set("d/button", "d/x", "d/y/a"))
+    // Files of the user are in the way.
+    s.write("d/y/mine", "mine")
+    s.remote.push("acme/ui", Main, "sha3", "d/y" -> "3")
+    intercept[ForbiddenError](s.update())
+    assertEquals((s.read("d/y/mine"), s.read("d/x")), ("mine", "2"))
+  }
+
+  test("an update changes few lines of the lockfile") {
+    val s = Setup()
+    val files = (1 to 20).map(i => f"f$i%02d")
+    s.remote.push("acme/ui", Main, "sha1", files.map(_ -> "1")*)
+    s.add("ui", repo, main, files.map(f => f -> f)*)
+    val before = s.read("rudy.lock").replaceAll("fetched_at = .*", "fetched_at = 2020-01-01T00:00:00Z")
+    s.write("rudy.lock", before)
+    s.write("f01", "local")
+    assertEquals((s.update().size, s.read("rudy.lock")), (20, before))
+    s.remote.push("acme/ui", Main, "sha2", files.map(f => f -> (if (f == "f07") "2" else "1"))*)
+    s.update()
+    val changed = s.read("rudy.lock").linesIterator.toList.diff(before.linesIterator.toList)
+    assertEquals(changed.map(_.trim.takeWhile(_ != ' ')), List("resolved", "fetched_at", "{"))
   }
 
   test("an unreachable upstream leaves everything as it was") {

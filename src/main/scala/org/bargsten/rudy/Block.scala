@@ -13,10 +13,13 @@ object Block {
     findMarkers(lines, name, path).map((start, end) => lines.slice(start + 1, end).mkString)
   }
 
-  /** Replaces the block where it is, or appends it. */
-  def write(text: String, name: String, path: os.SubPath, content: String, snippet: Snippet): String = {
+  /** Content with markers of its own would damage the block. */
+  def verifyContent(content: String, name: String, path: os.SubPath): Unit =
     if (Snippet.toLines(content).exists(l => isMarker(l, Start, name) || isMarker(l, End, name)))
       throw ForbiddenError(s"$path: the source contains rudy's markers for '$name' itself")
+
+  /** Replaces the block where it is, or appends it. */
+  def write(text: String, name: String, path: os.SubPath, content: String, snippet: Snippet): String = {
     val lines = Snippet.toLines(text)
     val block = renderMarker(Start, name, snippet) + content + renderMarker(End, name, snippet)
     findMarkers(lines, name, path) match {

@@ -34,7 +34,7 @@ the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and
 ## Files
 
 - `rudy.toml`: what you asked for. Edit it freely, then run `rudy update`.
-- `rudy.lock`: the exact version and hashes of every file. Commit it.
+- `rudy.lock`: the exact version and hash of every file. Commit it. See below.
 - `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted.
 
 A dependency is a named collection of files from one source. It has either `files`, or `target` for the source as a whole:
@@ -57,6 +57,34 @@ target = ".github/workflows/lint.yml"
 
 URLs and local paths have no commits: their version is the content hash. `install` can only restore them from the cache or while the
 source still has the same content.
+
+`rudy add` changes only the lines it needs. Dependencies and `files` stay sorted if they are sorted, by `name` and by `src`. Otherwise the new
+one goes to the end, as with uv.
+
+### rudy.lock
+
+```toml
+version = 2
+
+[[dependency]]
+name = "ui"
+source = "github:acme/ui"
+branch = "main"
+resolved = "3f9c2a1e8b7d…"
+fetched_at = 2026-12-21T21:12:00Z
+files = [
+  { path = "src/components/button.tsx", upstream = "registry/button.tsx", hash = "sha256:…" },
+  { path = "src/icons/x.svg", upstream = "registry/icons/x.svg", hash = "sha256:…" },
+]
+```
+
+Everything is sorted, with one line per file: a new commit changes `resolved`, `fetched_at` and the lines of the files that changed. URLs and
+local paths have no `resolved`, the hash of each file is its version. The file describes only what came from upstream. For local changes, use
+`rudy status`.
+
+- In a conflict, a dependency has two tables, one per commit. The older one has the version your file builds on under `files`, the newer one
+  has the version that waits for `rudy resolve` under `incoming`.
+- `empty` lists the entries of `rudy.toml` that have nothing left upstream.
 
 ### Parts of files
 

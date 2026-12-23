@@ -69,6 +69,7 @@ object Main {
     else
       printReports(
         status.files.map(f => Report.of(f.file, f.state.label)) ++
+          status.empty.map(e => Report(e.name, Some(e.mapping.dst), "empty")) ++
           status.notInstalled.map(d => Report(d.name, None, "not installed, run 'rudy update'"))
       )
   }
@@ -130,23 +131,24 @@ object Main {
     def toJsonString(v: Option[Any]): ujson.Value = v.fold(ujson.Null)(s => ujson.Str(s.toString))
     ujson.Obj(
       "files" -> status.files.map { s =>
-        val version = s.file.version.toField.toMap
+        val version = s.file.latest.origin.version.toField.toMap
         ujson.Obj(
           "name" -> s.file.name,
           "path" -> s.file.path.toString,
-          "block" -> s.file.snippet.isBlock,
+          "block" -> s.file.isBlock,
           "state" -> s.state.label,
-          "source" -> s.file.source.toString,
+          "source" -> s.file.latest.origin.source.toString,
           "branch" -> toJsonString(version.get("branch")),
           "tag" -> toJsonString(version.get("tag")),
           "ref" -> toJsonString(version.get("ref")),
-          "resolved" -> s.file.resolved,
-          "incomingResolved" -> toJsonString(s.file.incoming.map(_.resolved)),
+          "resolved" -> s.file.base.origin.resolved.getOrElse(s.file.base.hash),
+          "incomingResolved" -> toJsonString(s.file.incoming.map(v => v.origin.resolved.getOrElse(v.hash))),
           "base" -> toJsonString(s.base),
           "local" -> toJsonString(Some(os.pwd / s.file.path).filter(os.exists)),
           "incoming" -> toJsonString(s.incoming)
         )
       },
+      "empty" -> status.empty.map(e => ujson.Obj("name" -> e.name, "path" -> e.mapping.dst.toString)),
       "notInstalled" -> status.notInstalled.map(_.name)
     )
   }
