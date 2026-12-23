@@ -5,105 +5,102 @@ import TomlTable.quote
 
 /** rudy.toml belongs to the user, so edits change only the affected lines and keep comments. */
 object Manifest {
-  private val Root = "dependencies"
-  private val keys = Set("source", "to", "files") ++ Version.keys
+  private val Header = "[[dependency]]"
+  private val keys = Set("name", "source", "to", "files") ++ Version.keys
 
   def parse(text: String): Either[DecodeError, List[Dependency]] = for {
-    root <- TomlTable.parse(Project.ManifestName, text, Set(Root))
-    tables <- root.findNamedTables(Root, keys)
+    root <- TomlTable.parse(Project.ManifestName, text, Set("dependency"))
+    tables <- root.findTables("dependency", keys)
     dependencies <- TomlTable.traverse(tables)(parseDependency)
     _ <- verifyDistinct(dependencies)
-  } yield dependencies
+  } yield dependencies.sortBy(_.name)
 
-  private def parseDependency(name: String, table: TomlTable): Either[DecodeError, Dependency] = for {
+  private def parseDependency(table: TomlTable): Either[DecodeError, Dependency] = for {
+    name <- table.requireString("name")
     source <- table.requireString("source").flatMap(Source.parse)
     branch <- table.findString("branch")
     tag <- table.findString("tag")
     ref <- table.findString("ref")
     version <- Version.of(branch, tag, ref)
     to <- table.findString("to")
-    files <- table.findStrings("files")
+    files <- table.findTables("files", Set("path", "to"))
     mappings <- parseMappings(name, to, files)
     dependency <- Dependency.of(name, source, version, mappings)
   } yield dependency
 
-  private def parseMappings(
-      name: String,
-      to: Option[String],
-      files: Option[List[(String, String)]]
-  ): Either[DecodeError, List[Mapping]] = (to, files) match {
-    case (Some(dest), None)    => ProjectPath.parseDestination(dest).map(d => List(Mapping(os.sub, d)))
-    case (None, Some(entries)) =>
-      TomlTable.traverse(entries)((path, dest) =>
-        for {
-          p <- ProjectPath.parse(path)
-          d <- ProjectPath.parseDestination(dest)
-        } yield Mapping(p, d)
-      )
-    case _ => Left(DecodeError(s"$name: needs either 'to' for the whole source or [$Root.$name.files]"))
-  }
+  private def parseMappings(name: String, to: Option[String], files: List[TomlTable]): Either[DecodeError, List[Mapping]] =
+    (to, files) match {
+      case (Some(dest), Nil) => ProjectPath.parseDestination(dest).map(d => List(Mapping(os.sub, d)))
+      case (None, _ :: _)    => TomlTable.traverse(files)(parseMapping)
+      case _                 => Left(DecodeError(s"$name: needs either 'to' for the whole source or 'files'"))
+    }
+
+  private def parseMapping(table: TomlTable): Either[DecodeError, Mapping] = for {
+    path <- table.requireString("path").flatMap(ProjectPath.parse)
+    to <- table.requireString("to").flatMap(ProjectPath.parseDestination)
+  } yield Mapping(path, to)
 
   private def verifyDistinct(dependencies: List[Dependency]): Either[DecodeError, Unit] = {
+    val names = dependencies.map(_.name)
+    val duplicate = names.diff(names.distinct).headOption.map(n => DecodeError(s"the name '$n' is used twice"))
     val clash = dependencies.flatMap(_.files.map(_.to)).combinations(2).collectFirst {
       case List(a, b) if a.startsWith(b) || b.startsWith(a) => DecodeError(s"destinations overlap: '$a' and '$b'")
     }
-    clash.toLeft(())
+    duplicate.orElse(clash).toLeft(())
   }
 
   def append(text: String, dependency: Dependency): Either[DecodeError, String] = {
-    val header = s"$Root.${dependency.name}"
-    val fields = ("source" -> dependency.source.toString) :: dependency.version.toField.toList
-    val main = s"[$header]\n" + fields.map((key, value) => s"$key = ${quote(value)}\n").mkString
+    val fields = List("name" -> dependency.name, "source" -> dependency.source.toString) ++ dependency.version.toField
     val files = dependency.files match {
       case List(Mapping(os.sub, to)) => s"to = ${quote(to.toString)}\n"
-      case mappings                  => s"\n[$header.files]\n${mappings.map(renderMapping).mkString}"
+      case mappings                  => s"files = [\n${mappings.map(renderMapping).mkString}]\n"
     }
     val before = if (text.isBlank) "" else text.stripTrailing + "\n\n"
-    verifyEdit(text, before + main + files)(dependency :: _)
+    val table = s"$Header\n${fields.map((key, value) => s"$key = ${quote(value)}\n").mkString}$files"
+    verifyEdit(text, before + table)(dependency :: _)
   }
 
   def addFiles(text: String, name: String, mappings: List[Mapping]): Either[DecodeError, String] = {
     val lines = text.linesWithSeparators.toVector
-    val start = lines.indexWhere(TomlTable.findHeader(_).contains(s"$Root.$name.files"))
-    val next = lines.indexWhere(TomlTable.findHeader(_).nonEmpty, start + 1)
-    val end = if (next < 0) lines.size else next
-    val last = lines.lastIndexWhere(l => !l.isBlank && !l.trim.startsWith("#"), end - 1)
-    if (start < 0) Left(DecodeError(s"[$Root.$name.files] not found in ${Project.ManifestName}, add the files there by hand"))
+    val (start, end) = findTable(lines, name).getOrElse((0, 0))
+    val list = lines.indexWhere(_.matches("""\s*files\s*=\s*\[\s*(#.*)?\R?"""), start)
+    val close = lines.indexWhere(_.trim.startsWith("]"), list)
+    if (list < 0 || close < 0 || close >= end) Left(notEditable)
     else {
-      val before = lines.take(last + 1).mkString.stripLineEnd + "\n"
-      verifyEdit(text, before + mappings.map(renderMapping).mkString + lines.drop(last + 1).mkString)(_.map { d =>
-        if (d.name == name) d.copy(files = (d.files ++ mappings).sortBy(_.path.toString)) else d
+      // The last entry may lack its comma.
+      val before = lines.take(close).map(l => if (l.trim.endsWith("}")) l.stripTrailing + ",\n" else l)
+      verifyEdit(text, (before ++ mappings.map(renderMapping) ++ lines.drop(close)).mkString)(_.map { d =>
+        if (d.name == name) d.copy(files = (d.files ++ mappings).sortBy(m => (m.path.toString, m.to.toString))) else d
       })
     }
   }
 
   def remove(text: String, name: String): Either[DecodeError, String] = {
-    val header = s"$Root.$name"
     val lines = text.linesWithSeparators.toVector
-    // Comments directly above a header belong to it.
-    val starts = lines.indices.toList.flatMap(i =>
-      TomlTable.findHeader(lines(i)).map(_ -> (lines.lastIndexWhere(l => !l.trim.startsWith("#"), i - 1) + 1))
-    )
-    val ends = starts.map(_._2).drop(1) :+ lines.size
-    val removed = starts
-      .zip(ends)
-      .collect { case ((h, start), end) if h == header || h.startsWith(s"$header.") => start until end }
-      .flatten
-      .toSet
-    verifyEdit(text, lines.indices.filterNot(removed).map(lines).mkString)(_.filterNot(_.name == name))
+    val (start, end) = findTable(lines, name).getOrElse((0, 0))
+    verifyEdit(text, (lines.take(start) ++ lines.drop(end)).mkString)(_.filterNot(_.name == name))
   }
 
-  private def renderMapping(mapping: Mapping): String = s"${quote(mapping.path.toString)} = ${quote(mapping.to.toString)}\n"
+  /** The lines of a dependency, from the comments directly above its header to those above the next one. */
+  private def findTable(lines: Vector[String], name: String): Option[(Int, Int)] = {
+    val starts = lines.indices
+      .filter(i => lines(i).trim.startsWith(Header))
+      .map(i => lines.lastIndexWhere(l => !l.trim.startsWith("#"), i - 1) + 1)
+    val isName = s"""\\s*name\\s*=\\s*["']$name["']\\s*(#.*)?\\R?"""
+    starts.zip(starts.drop(1) :+ lines.size).find((start, end) => lines.slice(start, end).exists(_.matches(isName)))
+  }
+
+  private def renderMapping(mapping: Mapping): String =
+    s"  { path = ${quote(mapping.path.toString)}, to = ${quote(mapping.to.toString)} },\n"
+
+  private def notEditable: DecodeError =
+    DecodeError(s"${Project.ManifestName} is written in a way rudy cannot edit, change it by hand and run 'rudy update'")
 
   /** The user may write the same content in ways these edits don't know, so the result must read as intended. */
   private def verifyEdit(before: String, after: String)(expected: List[Dependency] => List[Dependency]): Either[DecodeError, String] =
     for {
       old <- parse(before)
       edited <- parse(after)
-      _ <- Either.cond(
-        edited == expected(old).sortBy(_.name),
-        (),
-        DecodeError(s"${Project.ManifestName} is written in a way rudy cannot edit, change it by hand and run 'rudy update'")
-      )
+      _ <- Either.cond(edited == expected(old).sortBy(_.name), (), notEditable)
     } yield after
 }

@@ -160,11 +160,14 @@ class ProjectSuite extends munit.FunSuite {
     s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1")
     s.remote.push("acme/ui", "refs/tags/v2", "sha2", "a" -> "2", "b" -> "2")
     s.add("a", repo, main, "a" -> "a")
-    s.write("rudy.toml", s.read("rudy.toml").replace("branch = \"main\"", "tag = \"v2\"") + "\"b\" = \"b\"\n")
+    s.write(
+      "rudy.toml",
+      s.read("rudy.toml").replace("branch = \"main\"", "tag = \"v2\"").replace(",\n]\n", ",\n{ path = \"b\", to = \"b\" }]\n")
+    )
     intercept[ForbiddenError](s.project.install())
     assertEquals(s.update(), Map("a" -> "updated", "b" -> "added"))
 
-    s.write("rudy.toml", s.read("rudy.toml").replace("dependencies.a", "dependencies.renamed"))
+    s.write("rudy.toml", s.read("rudy.toml").replace("name = \"a\"", "name = \"renamed\""))
     intercept[ForbiddenError](s.project.install())
     assertEquals(s.update(), Map("a" -> "clean", "b" -> "clean"))
     assertEquals(s.project.readStatus().files.map(_.file.name).distinct, List("renamed"))

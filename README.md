@@ -38,15 +38,17 @@ the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and
 A dependency is a named collection of files from one source. It has either `files`, or `to` for the source as a whole:
 
 ```toml
-[dependencies.ui]
+[[dependency]]
+name = "ui"
 source = "github:acme/ui"
 branch = "main" # or tag, or ref
+files = [
+  { path = "registry/button.tsx", to = "src/components/button.tsx" },
+  { path = "registry/icons", to = "src/icons" },
+]
 
-[dependencies.ui.files]
-"registry/button.tsx" = "src/components/button.tsx"
-"registry/icons" = "src/icons"
-
-[dependencies.lint]
+[[dependency]]
+name = "lint"
 source = "https://example.com/lint.yml"
 to = ".github/workflows/lint.yml"
 ```

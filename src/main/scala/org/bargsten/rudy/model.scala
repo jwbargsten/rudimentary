@@ -93,7 +93,7 @@ object Version {
 /** Installs a file or directory of the source to a destination. An empty `path` means the whole source. */
 final case class Mapping(path: os.SubPath, to: os.SubPath)
 
-/** What the user asked for: a named collection of files from one source, `[dependencies.<name>]` in rudy.toml. */
+/** What the user asked for: a named collection of files from one source, one `[[dependency]]` in rudy.toml. */
 final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping]) {
   def findMapping(dest: os.SubPath): Option[Mapping] = files.find(m => dest.startsWith(m.to))
 }
@@ -105,7 +105,7 @@ object Dependency {
     case _: Source.Url if files.exists(_.path != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'to'"))
     case _: (Source.Url | Source.Local) if version != Version.Default =>
       Left(DecodeError(s"$name: only repositories have branches, tags and refs"))
-    case _ => Right(Dependency(name, source, version, files.sortBy(_.path.toString)))
+    case _ => Right(Dependency(name, source, version, files.sortBy(m => (m.path.toString, m.to.toString))))
   }
 }
 
