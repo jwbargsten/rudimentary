@@ -40,9 +40,18 @@ class FormatSuite extends munit.FunSuite {
       localHash = "sha256:2",
       incoming = Some(Incoming("abc", "https://example.com/x", Instant.parse("2026-12-22T00:00:00Z"), "sha256:3"))
     )
-    val text = Lockfile.render(List(conflict, clean))
+    val block = clean.copy(
+      name = "c",
+      path = os.SubPath("x.css"),
+      snippet = Snippet(
+        Some(LineRange(Bound.Match("^\\s*\"a\"", false), Some(Bound.Match("b/c", true)))),
+        Some("\t"),
+        Some("/* */")
+      )
+    )
+    val text = Lockfile.render(List(block, conflict, clean))
     assert(text.contains("\nversion = 1\n") && text.contains("state = \"conflict\"") && text.contains("tag = \"v1\""), text)
-    assertEquals(Lockfile.parse(text), Right(List(clean, conflict)))
+    assertEquals(Lockfile.parse(text), Right(List(clean, conflict, block)))
     assert(Lockfile.parse(text.replace("version = 1", "version = 2")).isLeft)
     assert(Lockfile.parse(text.replace("version = 1", "")).isLeft)
   }
@@ -57,6 +66,17 @@ class FormatSuite extends munit.FunSuite {
     )
     val tools = Dependency("tools", Source.Local("../shared"), Version.Default, List(mapping("a", "a"), mapping("b c", "b")))
     assertEquals(Manifest.append(both, tools).flatMap(Manifest.parse).map(_.find(_.name == "tools")), Right(Some(tools)))
+
+    val range = LineRange(Bound.Line(2), Some(Bound.Count(3)))
+    val blocks = List(
+      Mapping(os.SubPath("a"), os.SubPath(".gitignore"), Snippet(Some(range), None, Some("#"))),
+      Mapping(os.SubPath("b"), os.SubPath("x.json"), Snippet(None, Some("  "), Some("//")))
+    )
+    val withBlocks = Manifest.addFiles(both, "ui", blocks).toTry.get
+    assert(withBlocks.contains("dst = \".gitignore\", range = [2, \"+3\"], block = true },"), withBlocks)
+    assert(withBlocks.contains("dst = \"x.json\", indent = 2, block = true, comment = \"//\" },"), withBlocks)
+    val ignores = Dependency("ignores", Source.Url("https://example.com/i"), Version.Default, List(blocks.head.copy(src = os.sub)))
+    assert(Manifest.append(withBlocks, ignores).exists(_.endsWith("dst = \".gitignore\"\nrange = [2, \"+3\"]\nblock = true\n")))
 
     val inline = "[[dependency]]\nname = \"ui\"\nsource = \"github:acme/ui\"\nfiles = [{ src = \"a\", dst = \"a\" }]\n"
     assert(Manifest.parse(inline).isRight)
@@ -76,6 +96,15 @@ class FormatSuite extends munit.FunSuite {
       "unknown source" -> ui.replace("github:", "svn:"),
       "overlap" -> ui.replace("src/button.tsx", "src/icons/button.tsx"),
       "overlap across" -> (ui + hello.replace("\"i.svg\"", "\"src\"")),
+      "block over a whole file" -> (ui + hello.replace("\"i.svg\"", "\"src/button.tsx\"\nblock = true")),
+      "two blocks of one dependency" -> ui
+        .replace("src/button.tsx\"", "a.md\", block = true")
+        .replace("src/icons\"", "a.md\", block = true"),
+      "block option next to files" -> ui.replace("branch = \"main\"", "block = true"),
+      "block as text" -> (hello + "block = \"yes\"\n"),
+      "bad range" -> (hello + "range = [5, 3]\n"),
+      "range is no list" -> (hello + "range = 5\n"),
+      "bad indent" -> (hello + "indent = \"x\"\n"),
       "branch of a URL" -> (hello + "branch = \"main\"\n"),
       "bad name" -> hello.replace("\"hello\"", "\"a b\""),
       "same name twice" -> (hello + hello.replace("i.svg", "j.svg")),

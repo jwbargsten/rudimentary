@@ -5,8 +5,8 @@ import error.DecodeError
 class MainSuite extends munit.FunSuite {
   test("options may follow paths") {
     assertEquals(
-      Main.moveOptionsFirst(List("add", "ui", "github:a/b", "README", "--dst", "docs/", "--tag", "v1", "--force")),
-      List("add", "--dst", "docs/", "--tag", "v1", "--force", "ui", "github:a/b", "README")
+      Main.moveOptionsFirst(List("add", "ui", "github:a/b", "README", "--dst", "docs/", "--range", "1,2", "--block")),
+      List("add", "--dst", "docs/", "--range", "1,2", "--block", "ui", "github:a/b", "README")
     )
   }
 

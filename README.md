@@ -11,6 +11,8 @@ rudy add license gitlab:group/subgroup/project LICENSE                # gitlab.c
 rudy add ci git+ssh://git@example.com/tools.git ci --tag v2           # any git repository
 rudy add lint https://example.com/lint.yml --dst .github/workflows/
 rudy add scripts ../shared/scripts --dst scripts                      # local file or directory
+rudy add auth github:acme/ui docs/api.md --range '/^## Auth/,/^## /' --dst docs/auth.md     # part of a file
+rudy add ignores https://example.com/scala.gitignore --dst .gitignore --block               # a block inside your file
 
 rudy status [--json]
 rudy outdated [name...]         # what update would change, writes nothing
@@ -56,6 +58,38 @@ dst = ".github/workflows/lint.yml"
 URLs and local paths have no commits: their version is the content hash. `install` can only restore them from the cache or while the
 source still has the same content.
 
+### Parts of files
+
+```toml
+files = [
+  { src = "docs/api.md", range = ["/^## Auth/", "/^## /"], dst = "docs/auth.md" },
+  { src = "ci/steps.yml", range = [10, 50], dst = "ci/build.yml", block = true, indent = 6 },
+]
+```
+
+These keys work for single files, also next to a `dst` for the source as a whole:
+
+- `range = [start, end]`: the lines to take. Without `end`, up to the end of the file. No match is an error.
+  - `start`: a line number or `"/regex/"`, the first line that matches.
+  - `end`: a line number (included), `"/regex/"` (the next match, not included), `"/regex/+"` (included) or `"+20"` (20 lines in all).
+  - Line numbers shift when a branch changes, so use them with a `tag` or `ref`. Regexes have no lookaround and no backreferences.
+    In single quotes, TOML leaves backslashes alone: `'/^\s+foo/'`.
+- `indent = 6`: removes the indentation that all lines share and puts 6 spaces in front. A text such as `"\t"` works too.
+- `block = true`: the text becomes a block inside `dst`, and the rest of that file stays yours:
+
+  ```
+  # >>> rudy:ignores
+  target/
+  # <<< rudy:ignores
+  ```
+
+  A new block goes to the end of the file, or between the two markers if you have already written them. You can move it. Only the text between
+  the markers counts as a local change. Without both markers, the block counts as deleted. `remove` deletes the block, and the file when nothing else
+  is left in it. `eject` deletes only the markers. A dependency has at most one block per file. When you rename a dependency, delete the old block.
+- `comment = "#"`: the comment style of the markers, for file types rudy does not know. Also `"<!-- -->"`.
+
+A source file that changes outside the range counts as unchanged.
+
 ## Updates
 
 | Local vs base | Upstream vs base | Action |
@@ -63,7 +97,7 @@ source still has the same content.
 | unchanged | unchanged | nothing |
 | unchanged | changed | overwrite |
 | changed | unchanged | keep local |
-| changed | changed | conflict: the file stays, the new version goes to `.rudy/incoming/` |
+| changed | changed | conflict: the file stays, the new version goes to `.rudy/incoming/` (`.rudy/blocks/<name>/incoming/` for a block) |
 | deleted | any | keep deleted, report it |
 
 A file that already equals the new upstream version is simply recorded. `--force` always overwrites, `--keep` never does.

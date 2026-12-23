@@ -6,7 +6,7 @@ import TomlTable.quote
 /** rudy.toml belongs to the user, so edits change only the affected lines and keep comments. */
 object Manifest {
   private val Header = "[[dependency]]"
-  private val keys = Set("name", "source", "dst", "files") ++ Version.keys
+  private val keys = Set("name", "source", "dst", "files") ++ Version.keys ++ Snippet.keys
 
   def parse(text: String): Either[DecodeError, List[Dependency]] = for {
     root <- TomlTable.parse(Project.ManifestName, text, Set("dependency"))
@@ -23,28 +23,43 @@ object Manifest {
     ref <- table.findString("ref")
     version <- Version.of(branch, tag, ref)
     dst <- table.findString("dst")
-    files <- table.findTables("files", Set("src", "dst"))
-    mappings <- parseMappings(name, dst, files)
+    files <- table.findTables("files", Set("src", "dst") ++ Snippet.keys)
+    mappings <- parseMappings(name, table, dst, files)
     dependency <- Dependency.of(name, source, version, mappings)
   } yield dependency
 
-  private def parseMappings(name: String, dst: Option[String], files: List[TomlTable]): Either[DecodeError, List[Mapping]] =
+  private def parseMappings(
+      name: String,
+      table: TomlTable,
+      dst: Option[String],
+      files: List[TomlTable]
+  ): Either[DecodeError, List[Mapping]] =
     (dst, files) match {
-      case (Some(dest), Nil) => ProjectPath.parseDestination(dest).map(d => List(Mapping(os.sub, d)))
-      case (None, _ :: _)    => TomlTable.traverse(files)(parseMapping)
-      case _                 => Left(DecodeError(s"$name: needs either 'dst' for the whole source or 'files'"))
+      case (Some(dest), Nil) =>
+        for {
+          path <- ProjectPath.parseDestination(dest)
+          snippet <- Snippet.parse(table, path)
+        } yield List(Mapping(os.sub, path, snippet))
+      case (None, _ :: _) if table.findKey(Snippet.keys).nonEmpty =>
+        Left(DecodeError(s"$name: '${table.findKey(Snippet.keys).mkString}' belongs to an entry of 'files'"))
+      case (None, _ :: _) => TomlTable.traverse(files)(parseMapping)
+      case _              => Left(DecodeError(s"$name: needs either 'dst' for the whole source or 'files'"))
     }
 
   private def parseMapping(table: TomlTable): Either[DecodeError, Mapping] = for {
     src <- table.requireString("src").flatMap(ProjectPath.parse)
     dst <- table.requireString("dst").flatMap(ProjectPath.parseDestination)
-  } yield Mapping(src, dst)
+    snippet <- Snippet.parse(table, dst)
+  } yield Mapping(src, dst, snippet)
 
   private def verifyDistinct(dependencies: List[Dependency]): Either[DecodeError, Unit] = {
     val names = dependencies.map(_.name)
     val duplicate = names.diff(names.distinct).headOption.map(n => DecodeError(s"the name '$n' is used twice"))
-    val clash = dependencies.flatMap(_.files.map(_.dst)).combinations(2).collectFirst {
-      case List(a, b) if a.startsWith(b) || b.startsWith(a) => DecodeError(s"destinations overlap: '$a' and '$b'")
+    def sharesFile(a: (String, Mapping), b: (String, Mapping)): Boolean =
+      a._1 != b._1 && a._2.dst == b._2.dst && a._2.snippet.isBlock && b._2.snippet.isBlock
+    val clash = dependencies.flatMap(d => d.files.map(d.name -> _)).combinations(2).collectFirst {
+      case List(a, b) if (a._2.dst.startsWith(b._2.dst) || b._2.dst.startsWith(a._2.dst)) && !sharesFile(a, b) =>
+        DecodeError(s"destinations overlap: '${a._2.dst}' and '${b._2.dst}'")
     }
     duplicate.orElse(clash).toLeft(())
   }
@@ -52,8 +67,9 @@ object Manifest {
   def append(text: String, dependency: Dependency): Either[DecodeError, String] = {
     val fields = List("name" -> dependency.name, "source" -> dependency.source.toString) ++ dependency.version.toField
     val files = dependency.files match {
-      case List(Mapping(os.sub, dst)) => s"dst = ${quote(dst.toString)}\n"
-      case mappings                   => s"files = [\n${mappings.map(renderMapping).mkString}]\n"
+      case List(Mapping(os.sub, dst, snippet)) =>
+        (("dst" -> quote(dst.toString)) :: snippet.toFields(dst)).map((key, value) => s"$key = $value\n").mkString
+      case mappings => s"files = [\n${mappings.map(renderMapping).mkString}]\n"
     }
     val before = if (text.isBlank) "" else text.stripTrailing + "\n\n"
     val table = s"$Header\n${fields.map((key, value) => s"$key = ${quote(value)}\n").mkString}$files"
@@ -90,8 +106,10 @@ object Manifest {
     starts.zip(starts.drop(1) :+ lines.size).find((start, end) => lines.slice(start, end).exists(_.matches(isName)))
   }
 
-  private def renderMapping(mapping: Mapping): String =
-    s"  { src = ${quote(mapping.src.toString)}, dst = ${quote(mapping.dst.toString)} },\n"
+  private def renderMapping(mapping: Mapping): String = {
+    val fields = List("src" -> quote(mapping.src.toString), "dst" -> quote(mapping.dst.toString)) ++ mapping.snippet.toFields(mapping.dst)
+    s"  { ${fields.map((key, value) => s"$key = $value").mkString(", ")} },\n"
+  }
 
   private def notEditable: DecodeError =
     DecodeError(s"${Project.ManifestName} is written in a way rudy cannot edit, change it by hand and run 'rudy update'")

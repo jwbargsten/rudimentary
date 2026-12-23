@@ -91,11 +91,15 @@ object Version {
 }
 
 /** Installs a file or directory of the source to a destination. An empty `src` means the whole source. */
-final case class Mapping(src: os.SubPath, dst: os.SubPath)
+final case class Mapping(src: os.SubPath, dst: os.SubPath, snippet: Snippet = Snippet.Whole) {
+
+  /** Files at the same place exclude each other, unless they are blocks of different dependencies. */
+  def installs(file: LockedFile): Boolean = file.path.startsWith(dst) && file.snippet.isBlock == snippet.isBlock
+}
 
 /** What the user asked for: a named collection of files from one source, one `[[dependency]]` in rudy.toml. */
 final case class Dependency(name: String, source: Source, version: Version, files: List[Mapping]) {
-  def findMapping(dest: os.SubPath): Option[Mapping] = files.find(m => dest.startsWith(m.dst))
+  def findMapping(file: LockedFile): Option[Mapping] = files.find(_.installs(file))
 }
 
 object Dependency {
@@ -137,8 +141,13 @@ final case class LockedFile(
     fetchedAt: Instant,
     baseHash: String,
     localHash: String,
-    incoming: Option[Incoming]
+    incoming: Option[Incoming],
+    snippet: Snippet = Snippet.Whole
 ) {
+
+  /** What is installed: a whole file, or the block of a dependency in a file. */
+  def target: (os.SubPath, Option[String]) = (path, Option.when(snippet.isBlock)(name))
+
   def state: FileState = FileState.of(this, Some(localHash))
 }
 

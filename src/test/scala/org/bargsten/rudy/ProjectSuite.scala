@@ -219,6 +219,88 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(toOutcomes(s.project.install())("ci/run.sh"), "restored")
   }
 
+  test("blocks share a file with the user and other dependencies") {
+    val s = Setup()
+    val url = Source.Url("https://example.com/ignores")
+    val gitignore = os.SubPath(".gitignore")
+    def block(range: String): Snippet = Snippet.of(Some(LineRange.parseOption(range).toTry.get), None, true, None, gitignore).toTry.get
+    def push(sha: String, scala: String, rest: String): Unit =
+      s.remote.push("acme/ui", Main, sha, "ignore" -> s"$rest\n# scala\n$scala\n# end\n", "dir/a" -> "1")
+    def addScala(): List[Report] =
+      s.project.add("scala", repo, main, List(Mapping(os.SubPath("ignore"), gitignore, block("/# scala/,/# end/"))), force = false)
+    push("sha1", "target/", "x")
+    s.remote.serveUrl("https://example.com/ignores", "\n.DS_Store")
+    s.write(".gitignore", "# >>> rudy:scala\n# <<< rudy:scala\nmine")
+    addScala()
+    s.project.add("mac", url, Version.Default, List(Mapping(os.sub, gitignore, block("2"))), force = false)
+    val scala = "# >>> rudy:scala\n# scala\ntarget/\n# <<< rudy:scala\n"
+    val mac = "# >>> rudy:mac\n.DS_Store\n# <<< rudy:mac\n"
+    assertEquals(s.read(".gitignore"), s"${scala}mine\n\n$mac")
+    intercept[ForbiddenError](
+      s.project.add("dir", repo, main, List(Mapping(os.SubPath("dir"), gitignore, block("1"))), force = false)
+    )
+
+    // Only the picked lines and the text between the markers count.
+    s.write(".gitignore", s.read(".gitignore").replace("mine", "mine too"))
+    push("sha2", "target/", "y")
+    assertEquals(s.outdated(), Map.empty)
+    push("sha3", "target/\n.bsp/", "y")
+    assertEquals(s.outdated(), Map(".gitignore" -> "outdated, sha1 → sha3"))
+    assertEquals(s.update("scala"), Map(".gitignore" -> "updated"))
+    assertEquals(s.read(".gitignore"), s"${scala.replace("target/\n", "target/\n.bsp/\n")}mine too\n\n$mac")
+
+    s.write(".gitignore", s.read(".gitignore").replace(".bsp/", ".bsp/local"))
+    push("sha4", "out/", "y")
+    assertEquals(s.update("scala"), Map(".gitignore" -> "conflict"))
+    os.remove.all(s.root / ".rudy")
+    val diff = s.project.diff("scala")
+    assert(diff.contains("+.bsp/local") && diff.contains("+out/") && !diff.contains("mine"), diff)
+    s.project.resolve("scala")
+    assertEquals(
+      s.project.readStatus().files.map(f => f.file.name -> f.state).toMap,
+      Map("scala" -> FileState.Modified, "mac" -> FileState.Clean)
+    )
+
+    s.write(".gitignore", s"mine\n$mac")
+    os.remove.all(s.root / ".rudy")
+    s.project.install()
+    assertEquals(s.read(".gitignore"), s"mine\n$mac\n${scala.replace("target/", "out/")}")
+
+    val before = s.read(".gitignore") -> s.read("rudy.lock")
+    s.write(".gitignore", before._1.replace("# <<< rudy:mac\n", ""))
+    push("sha5", "new/", "y")
+    intercept[ForbiddenError](s.update())
+    assertEquals(s.read("rudy.lock"), before._2)
+    s.write(".gitignore", before._1)
+
+    s.project.eject("mac")
+    assertEquals(s.read(".gitignore"), s"mine\n.DS_Store\n\n${scala.replace("target/", "out/")}")
+    s.write(".gitignore", scala.replace("target/", "out/"))
+    s.project.remove("scala", force = false)
+    assert(!os.exists(s.root / ".gitignore"))
+  }
+
+  test("a changed range is a new version of the same file") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1\n2\n3\n")
+    s.add("a", repo, main, "a" -> "a")
+    def setRange(from: String, to: String): Unit = s.write("rudy.toml", s.read("rudy.toml").replace(from, to))
+    setRange("dst = \"a\"", "dst = \"a\", range = [2]")
+    intercept[ForbiddenError](s.project.install())
+    assertEquals(s.update(), Map("a" -> "updated"))
+    assertEquals(s.read("a"), "2\n3\n")
+
+    s.write("a", "local\n")
+    setRange("[2]", "[3]")
+    assertEquals(toOutcomes(s.project.update(Nil, UpdateMode.Keep)), Map("a" -> "kept, upstream changed"))
+    assertEquals(s.update(), Map("a" -> "conflict"))
+    os.remove(s.root / "a")
+    setRange("[3]", "[1]")
+    assertEquals(s.update(), Map("a" -> "deleted, not restored"))
+    s.project.install()
+    assertEquals(s.read("a"), "1\n2\n3\n")
+  }
+
   test("GitLab projects in nested groups") {
     val s = Setup()
     val source = Source.parse("gitlab:acme/web/ui").toTry.get

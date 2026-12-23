@@ -6,7 +6,7 @@ import sttp.client4.curl.CurlBackend
 import error.{DecodeError, DomainError}
 
 object Main {
-  private val valueOptions = Set("--dst", "--branch", "--tag", "--ref")
+  private val valueOptions = Set("--dst", "--range", "--indent", "--comment", "--branch", "--tag", "--ref")
 
   @main(doc = "Install files as a named dependency, or add files to one: rudy add <name> <source> [path...] [--branch b] [--dst dest]")
   def add(
@@ -17,12 +17,22 @@ object Main {
       @arg(doc = "follow a branch, by default the repository's default branch") branch: Option[String],
       @arg(doc = "use a tag") tag: Option[String],
       @arg(doc = "use a full commit hash or refs/...") ref: Option[String],
+      @arg(doc = "take only these lines: 10,50 or /start/,/end/ (without the end line) or /start/,/end/+ or /start/,+20") range: Option[
+        String
+      ],
+      @arg(doc = "keep the text as a block between markers, inside a file that is otherwise yours") block: Flag,
+      @arg(doc = "comment style of the markers, by default chosen by file name: '#' or '<!-- -->'") comment: Option[String],
+      @arg(doc = "replace the shared indentation by this many spaces, or by a text like '\\t'") indent: Option[String],
       @arg(doc = "overwrite existing files") force: Flag,
       @arg(doc = "files or directories inside the source") paths: Leftover[String]
   ): Unit = runCommand {
     val parsed = Source.parse(source).toTry.get
     val version = Version.of(branch, tag, ref).toTry.get
-    printReports(openProject().add(name, parsed, version, chooseMappings(parsed, paths.value.toList, dst), force.value))
+    val lines = range.map(LineRange.parseOption(_).toTry.get)
+    val prefix = indent.map(v => v.toLongOption.getOrElse(v.replace("\\t", "\t")))
+    val files = chooseMappings(parsed, paths.value.toList, dst)
+      .map(m => m.copy(snippet = Snippet.of(lines, prefix, block.value, comment, m.dst).toTry.get))
+    printReports(openProject().add(name, parsed, version, files, force.value))
   }
 
   @main(doc = "Restore missing files exactly as locked in rudy.lock")
@@ -124,6 +134,7 @@ object Main {
         ujson.Obj(
           "name" -> s.file.name,
           "path" -> s.file.path.toString,
+          "block" -> s.file.snippet.isBlock,
           "state" -> s.state.label,
           "source" -> s.file.source.toString,
           "branch" -> toJsonString(version.get("branch")),

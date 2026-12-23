@@ -13,6 +13,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 - Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.
 - A `[[dependency]]` has a name: a collection of files from one source. `branch`, `tag` and `ref` are separate.
 - Refs are resolved to a commit SHA, URLs and local files to a content hash, before anything is written.
+- `range` and `indent` decide the content, `block` where it goes. Hashes are of the extracted text. A block is found by its markers only.
 - rudy.lock has a format `version`. An incompatible change raises it.
 - `install` uses `resolved`, never `requested`.
 - rudy.toml is the user's file: edit it textually and keep comments. Every edit is parsed again and must read as intended.
@@ -22,6 +23,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 - `Project.scala`: the commands. Fetch and check everything first, then write.
 - `UpdateAction.scala`: the decision table, a pure function with exhaustive tests.
 - `Upstream.scala`: fetches a version of a source. `Git.scala` and `src/main/native/rudy_git.c`: all C interop. `Tar.scala`, `Sha256.scala`: pure.
+- `Snippet.scala`: ranges and indentation. `Block.scala`: blocks between markers. Both pure.
 - `model.scala`, `Manifest.scala`, `Lockfile.scala`, `toml.scala`: data and file formats.
 
 ## Scala Native
@@ -29,4 +31,5 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 - 0.5.x. Training data is thin: check scala-native.org and compile often.
 - The Java library is partial. `java.security.MessageDigest` is missing, hence `Sha256.scala`. Missing methods only show when linking, so
   `make build` is not enough: run `make test` or `make dev`.
+- Regexes are RE2: no lookbehind, lookahead or backreferences.
 - Curly braces, no significant whitespace.
