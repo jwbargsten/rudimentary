@@ -38,7 +38,7 @@ object Main {
   @main(doc = "Restore missing files exactly as locked in rudy.lock")
   def install(): Unit = runCommand(printReports(openProject().install()))
 
-  @main(doc = "Fetch the latest versions. Exits with 1 when there were conflicts")
+  @main(doc = "Fetch the latest versions. Exits with 1 when there were conflicts or a dependency was skipped")
   def update(
       @arg(doc = "in a conflict, take the upstream version. Your version must be committed to git") overwrite: Flag,
       @arg(doc = "set all files back to upstream: give up all local changes and restore deleted files") reset: Flag,
@@ -52,7 +52,7 @@ object Main {
     }
     val reports = openProject().update(names.value.toList, mode)
     printReports(reports)
-    if (reports.exists(r => r.outcome == "conflict" || r.outcome == Project.Overwritten)) sys.exit(1)
+    if (reports.exists(_.problem)) sys.exit(1)
   }
 
   @main(doc = "Show what update would change, without writing anything. Exits with 1 when something is outdated")

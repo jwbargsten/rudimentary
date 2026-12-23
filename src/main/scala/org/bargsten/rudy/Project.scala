@@ -7,10 +7,10 @@ import java.util.concurrent.Executors
 import scala.concurrent.duration.Duration
 import scala.concurrent.{Await, ExecutionContext, Future}
 
-import error.{ForbiddenError, NotFoundError, UpstreamError}
+import error.{DomainError, ForbiddenError, NotFoundError, UpstreamError}
 
-/** What happened to a file of a dependency, or to the dependency as a whole. */
-final case class Report(name: String, path: Option[os.SubPath], outcome: String)
+/** What happened to a file of a dependency, or to the dependency as a whole. A `problem` needs the user's attention. */
+final case class Report(name: String, path: Option[os.SubPath], outcome: String, problem: Boolean = false)
 
 object Report {
   def of(file: LockedFile, outcome: String): Report = Report(file.name, Some(file.path), outcome)
@@ -19,13 +19,16 @@ object Report {
 /** A file offered by upstream, with its present lock entry if it has one. */
 final private case class Step(latest: LockedFile, remote: RemoteFile, current: Option[LockedFile])
 
-/** `gone` files were deleted upstream, `orphaned` ones are no longer in rudy.toml, `upToDate` ones needed no download. */
+/** `gone` files were deleted upstream, `orphaned` ones are no longer in rudy.toml, `upToDate` ones needed no download. `skipped` reports
+  * the dependencies that could not be fetched, their files are among the `unselected`.
+  */
 final private case class UpdatePlan(
     steps: List[Step],
     gone: List[LockedFile],
     orphaned: List[LockedFile],
     upToDate: List[LockedFile],
-    unselected: List[LockedFile]
+    unselected: List[LockedFile],
+    skipped: List[Report]
 )
 
 final case class FileStatus(file: LockedFile, state: FileState, base: Option[os.Path], incoming: Option[os.Path])
@@ -104,7 +107,8 @@ final class Project(root: os.Path, upstream: Upstream) {
     updated.map(_._2) ++
       plan.gone.map(Report.of(_, "deleted upstream, file kept")) ++
       plan.orphaned.map(Report.of(_, "no longer in rudy.toml, file kept")) ++
-      plan.upToDate.map(f => Report.of(f, findState(f).label))
+      plan.upToDate.map(f => Report.of(f, findState(f).label)) ++
+      plan.skipped
   }
 
   /** What `update` would do, without writing anything. */
@@ -124,7 +128,8 @@ final class Project(root: os.Path, upstream: Upstream) {
           }
       }
     }
-    changed ++ plan.gone.map(Report.of(_, "deleted upstream")) ++ plan.orphaned.map(Report.of(_, "no longer in rudy.toml"))
+    changed ++ plan.gone.map(Report.of(_, "deleted upstream")) ++ plan.orphaned.map(Report.of(_, "no longer in rudy.toml")) ++
+      plan.skipped
   }
 
   private def shorten(version: String): String = version.stripPrefix("sha256:").take(8)
@@ -137,23 +142,31 @@ final class Project(root: os.Path, upstream: Upstream) {
       .foreach(n => throw NotFoundError(s"no dependency '$n'"))
 
     def isSelected(name: String): Boolean = names.isEmpty || names.contains(name)
-    val chosen = dependencies.filter(d => isSelected(d.name))
-    val snapshots = fetchInParallel(chosen)(d => fetchIfChanged(d, locked.filter(_.name == d.name), mode))
     val now = readClock()
-    val steps = chosen.flatMap(d => snapshots(d).toList.flatMap(planSteps(d, _, locked, now)))
+    // None when nothing changed. A dependency that fails does not hold up the others.
+    def planDependency(d: Dependency): Either[DomainError, Option[List[Step]]] =
+      try Right(fetchIfChanged(d, locked.filter(_.name == d.name), mode).map(planSteps(d, _, locked, now)))
+      catch { case e: DomainError => Left(e) }
+    val planned = fetchInParallel(dependencies.filter(d => isSelected(d.name)))(planDependency).toList.sortBy(_._1.name)
+    val failed = planned.collect { case (d, Left(e)) => d -> e }
+    val chosen = planned.collect { case (d, Right(steps)) => d -> steps }
+    val steps = chosen.flatMap(_._2.toList.flatten)
 
     val offered = steps.map(_.latest.target).toSet
-    val (selected, others) = locked.filterNot(f => offered(f.target)).partition(f => isSelected(f.name))
+    val (selected, others) = locked
+      .filterNot(f => offered(f.target))
+      .partition(f => isSelected(f.name) && !failed.exists((d, _) => d.name == f.name || d.findMapping(f).nonEmpty))
     val (tracked, orphaned) = selected.partition(f => dependencies.exists(d => d.name == f.name && d.findMapping(f).nonEmpty))
-    val (gone, upToDate) = tracked.partition(f => chosen.exists(d => d.name == f.name && snapshots(d).nonEmpty))
+    val (gone, upToDate) = tracked.partition(f => chosen.exists((d, steps) => d.name == f.name && steps.nonEmpty))
     // Damaged markers must show before the first file is written.
     (steps.map(_.latest) ++ upToDate).foreach(readLocal)
-    UpdatePlan(steps, gone, orphaned, upToDate, others)
+    UpdatePlan(steps, gone, orphaned, upToDate, others, failed.map((d, e) => Report(d.name, None, s"skipped, ${e.msg}", problem = true)))
   }
 
   private def updateFile(current: LockedFile, latest: LockedFile, remote: RemoteFile, mode: UpdateMode): (LockedFile, Report) = {
     val local = hashLocal(current)
-    val (file, outcome) = UpdateAction.decide(current.baseHash, local, latest.baseHash, mode) match {
+    val action = UpdateAction.decide(current.baseHash, local, latest.baseHash, mode)
+    val (file, outcome) = action match {
       case UpdateAction.Overwrite         => (writeUpstream(latest, remote), "updated")
       case UpdateAction.OverwriteConflict => (writeUpstream(latest, remote), Overwritten)
       case UpdateAction.Nothing           => (settle(latest), "clean")
@@ -170,7 +183,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     }
     (
       file.copy(name = latest.name, source = latest.source, version = latest.version, upstream = latest.upstream),
-      Report.of(current, outcome)
+      Report.of(current, outcome).copy(problem = action == UpdateAction.Conflict || action == UpdateAction.OverwriteConflict)
     )
   }
 

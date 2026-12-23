@@ -121,7 +121,10 @@ name = "ui"
 on_conflict = "keep"
 ```
 
-`update` exits with 1 when there were conflicts, overwritten or not, `outdated` when there is anything to update. To resolve a conflict that was kept, edit the file, then run
+A dependency that cannot be fetched is skipped and the others are updated, for example when a file listed in `files` no longer exists upstream.
+A file that disappears from a listed directory stays in the project and is reported on each update.
+
+`update` exits with 1 when there were conflicts, overwritten or not, or skipped dependencies, `outdated` when there is anything to update. To resolve a conflict that was kept, edit the file, then run
 `rudy resolve`.
 
 ## Building

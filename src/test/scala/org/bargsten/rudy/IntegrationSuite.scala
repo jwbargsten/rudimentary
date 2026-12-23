@@ -138,11 +138,12 @@ class IntegrationSuite extends munit.FunSuite {
     assert(report.contains("vendor/lib/new: added") && report.contains("vendor/lib/gone: deleted upstream, file kept"), report)
     assertEquals((project.read("vendor/lib/a"), project.read("all/lib/a"), project.read("pinned")), ("2", "1", "1"))
 
-    // A file that is listed by name must exist. Nothing is written without it.
+    // A file that is listed by name must exist. Without it, only this dependency is skipped.
     upstream.git("rm", "-q", "docs/x.md")
     upstream.commit("lib/a" -> "3")
-    project.rudyFails("update")("no file or directory 'docs/x.md'")
-    assertEquals(project.read("vendor/lib/a"), "2")
+    os.write.over(w.base / "shared" / "one.txt", "2")
+    project.rudyFails("update")("lib: skipped, ")
+    assertEquals((project.read("vendor/lib/a"), project.read("one.txt")), ("2", "2"))
 
     project.rudy("eject", "next")
     project.rudy("remove", "lib")

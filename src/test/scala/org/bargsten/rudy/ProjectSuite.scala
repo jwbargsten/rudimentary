@@ -400,13 +400,35 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals((s.read("lib/a"), s.read("tag"), s.read("branch"), s.read("commit")), ("2", "1", "2", "1"))
   }
 
+  test("a dependency that fails does not hold up the others") {
+    val s = Setup()
+    s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "b" -> "1", "x" -> "1", "dir/c" -> "1", "dir/d" -> "1")
+    s.add("bad", repo, main, "a" -> "a", "b" -> "b")
+    s.add("good", repo, main, "x" -> "x", "dir" -> "dir")
+    s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "x" -> "2", "dir/c" -> "2")
+    val skipped = "bad" -> "skipped, github:acme/ui: no file or directory 'b' at sha2"
+    assertEquals(s.outdated().get("bad"), Some(skipped._2))
+    val reports = s.project.update(Nil, UpdateMode.Safe)
+    assertEquals(
+      toOutcomes(reports),
+      Map(skipped, "x" -> "updated", "dir/c" -> "updated", "dir/d" -> "deleted upstream, file kept")
+    )
+    assertEquals(reports.filter(_.problem).map(_.name), List("bad"))
+    assertEquals((s.read("a"), s.read("x"), s.states()("a")), ("1", "2", FileState.Clean))
+
+    // Its files stay tracked, also under a new name.
+    s.write("rudy.toml", s.read("rudy.toml").replace("name = \"bad\"", "name = \"renamed\""))
+    s.update()
+    assertEquals(s.states().keySet, Set("a", "b", "x", "dir/c", "dir/d"))
+  }
+
   test("an unreachable upstream leaves everything as it was") {
     val s = Setup()
     s.remote.push("acme/ui", Main, "sha1", "a" -> "1")
     s.add("a", repo, main, "a" -> "a")
     val lock = s.read("rudy.lock")
     s.remote.goOffline()
-    intercept[NotFoundError](s.update())
+    assert(s.update()("a").startsWith("skipped, "))
     assertEquals((s.read("a"), s.read("rudy.lock")), ("1", lock))
   }
 }
