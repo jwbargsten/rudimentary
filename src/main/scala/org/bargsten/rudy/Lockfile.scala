@@ -7,7 +7,7 @@ object Lockfile {
   private val FormatVersion = 1L
   private val incomingKeys = Set("resolved", "url", "fetched_at", "hash")
   private val keys = Version.keys ++ Snippet.keys ++
-    Set("name", "path", "source", "resolved", "upstream", "url", "fetched_at", "base_hash", "local_hash", "state", "incoming")
+    Set("name", "path", "source", "resolved", "upstream", "url", "fetched_at", "base_hash", "local_hash", "state", "incoming", "gone")
 
   def parse(text: String): Either[DecodeError, List[LockedFile]] =
     if (text.isBlank) Right(Nil)
@@ -40,8 +40,23 @@ object Lockfile {
     baseHash <- table.requireString("base_hash")
     localHash <- table.requireString("local_hash")
     snippet <- Snippet.parse(table, path)
+    gone <- table.findBoolean("gone")
     incoming <- table.findTable("incoming", incomingKeys).flatMap(t => TomlTable.traverse(t.toList)(parseIncoming).map(_.headOption))
-  } yield LockedFile(name, path, source, version, resolved, upstream, url, fetchedAt, baseHash, localHash, incoming, snippet)
+  } yield LockedFile(
+    name,
+    path,
+    source,
+    version,
+    resolved,
+    upstream,
+    url,
+    fetchedAt,
+    baseHash,
+    localHash,
+    incoming,
+    snippet,
+    gone.getOrElse(false)
+  )
 
   private def parseIncoming(table: TomlTable): Either[DecodeError, Incoming] = for {
     resolved <- table.requireString("resolved")
@@ -65,6 +80,7 @@ object Lockfile {
         Some("base_hash" -> quote(f.baseHash)),
         Some("local_hash" -> quote(f.localHash)),
         Some("state" -> quote(f.state.label)),
+        Option.when(f.gone)("gone" -> "true"),
         f.incoming.map(i =>
           "incoming" ->
             s"{ resolved = ${quote(i.resolved)}, url = ${quote(i.url)}, fetched_at = ${i.fetchedAt}, hash = ${quote(i.hash)} }"

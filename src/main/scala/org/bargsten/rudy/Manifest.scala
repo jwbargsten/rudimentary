@@ -1,7 +1,5 @@
 package org.bargsten.rudy
 
-import java.util.regex.Pattern
-
 import error.DecodeError
 import TomlTable.quote
 
@@ -112,22 +110,6 @@ object Manifest {
     val (start, end) = findTable(lines, name).getOrElse((0, 0))
     verifyEdit(text, (lines.take(start) ++ lines.drop(end)).mkString)(_.filterNot(_.name == name))
   }
-
-  /** Removes entries of `files`, or the dependency when none is left. */
-  def removeFiles(text: String, name: String, mappings: List[Mapping]): Either[DecodeError, String] =
-    parse(text).flatMap { manifest =>
-      if (manifest.dependencies.exists(d => d.name == name && d.files.forall(mappings.contains))) remove(text, name)
-      else {
-        val lines = text.linesWithSeparators.toVector
-        val (start, end) = findTable(lines, name).getOrElse((0, 0))
-        def hasValue(line: String, key: String, value: os.SubPath): Boolean =
-          List(quote(value.toString), s"'$value'").exists(v => line.matches(s".*\\b$key\\s*=\\s*${Pattern.quote(v)}.*\\R?"))
-        def isRemoved(line: String): Boolean =
-          line.trim.startsWith("{") && mappings.exists(m => hasValue(line, "src", m.src) && hasValue(line, "dst", m.dst))
-        val kept = lines.zipWithIndex.collect { case (line, i) if i < start || i >= end || !isRemoved(line) => line }
-        verifyEdit(text, kept.mkString)(_.map(d => if (d.name == name) d.copy(files = d.files.filterNot(mappings.contains)) else d))
-      }
-    }
 
   /** The lines of a dependency, from the comments directly above its header to those above the next one. */
   private def findTable(lines: Vector[String], name: String): Option[(Int, Int)] = {

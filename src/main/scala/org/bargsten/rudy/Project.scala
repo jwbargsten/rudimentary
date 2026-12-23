@@ -84,12 +84,12 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** Restores missing files at their locked version. Never looks at refs and never touches a file that exists. */
   def install(): List[Report] = withLock {
-    val locked = loadLockfile()
-    verifyLockfileCurrent(loadManifest(), locked)
+    val (gone, locked) = loadLockfile().partition(_.gone)
+    verifyLockfileCurrent(loadManifest(), gone ++ locked)
     val (missing, present) = locked.partition(readLocal(_).isEmpty)
     restoreCache(missing ++ present.filter(_.incoming.nonEmpty))
     missing.foreach(restoreLocal)
-    saveLockfile(present ++ missing.map(f => f.copy(localHash = f.baseHash)))
+    saveLockfile(gone ++ present ++ missing.map(f => f.copy(localHash = f.baseHash)))
     missing.map(f => Report.of(f, "restored")) ++ present.map(f => Report.of(f, findState(f).label))
   }
 
@@ -99,7 +99,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     if (mode != UpdateMode.Reset) verifyCanCreate(plan.steps.filter(_.current.isEmpty), "--reset")
     verifyCommitted(plan.steps, manifest, mode)
     // First, because a renamed file may differ only in case, or take the place of a directory.
-    val gone = plan.gone.map(f => dropGone(f, mode))
+    val gone = plan.gone.map(f => dropGone(f, plan.vanished.exists((name, ms) => name == f.name && ms.exists(_.installs(f))), mode))
     val updated = plan.steps.map { step =>
       step.current match {
         case None          => (writeUpstream(step.latest, step.remote), Report.of(step.latest, "added"))
@@ -108,29 +108,26 @@ final class Project(root: os.Path, upstream: Upstream) {
     }
     plan.orphaned.foreach(clearCache)
     saveLockfile(updated.map(_._1) ++ gone.flatMap(_._1) ++ plan.upToDate ++ plan.unselected)
-    if (mode != UpdateMode.Keep && plan.vanished.nonEmpty)
-      os.write.over(
-        manifestPath,
-        plan.vanished.foldLeft(os.read(manifestPath)) { case (text, (name, mappings)) =>
-          Manifest.removeFiles(text, name, mappings).toTry.get
-        }
-      )
     updated.map(_._2) ++
       gone.map(_._2) ++
-      plan.orphaned.map(Report.of(_, "no longer in rudy.toml, file kept")) ++
+      plan.orphaned.filterNot(_.gone).map(Report.of(_, "no longer in rudy.toml, file kept")) ++
       plan.upToDate.map(f => Report.of(f, findState(f).label)) ++
       plan.skipped
   }
 
-  /** Deletes a file that upstream no longer has. A modified one stays, but is no longer tracked. */
-  private def dropGone(file: LockedFile, mode: UpdateMode): (Option[LockedFile], Report) =
-    if (mode == UpdateMode.Keep) (Some(file), Report.of(file, "deleted upstream, kept"))
+  /** Deletes a file that upstream no longer has. A modified one stays, but is no longer tracked. When its entry in rudy.toml has nothing
+    * left upstream, the lockfile remembers the file as gone, to tell the entry from a typo.
+    */
+  private def dropGone(file: LockedFile, vanished: Boolean, mode: UpdateMode): (Option[LockedFile], Report) =
+    if (file.gone) (Option.when(vanished)(file), Report.of(file, s"gone upstream, still listed in $ManifestName"))
+    else if (mode == UpdateMode.Keep) (Some(file), Report.of(file, "deleted upstream, kept"))
     else {
       clearCache(file)
+      val remembered = Option.when(vanished)(file.copy(gone = true, incoming = None))
       if (mode == UpdateMode.Reset || hashLocal(file).forall(_ == file.baseHash)) {
         deleteLocal(file)
-        (None, Report.of(file, "deleted, no longer upstream"))
-      } else (None, Report.of(file, "no longer upstream, modified: kept, but no longer tracked"))
+        (remembered, Report.of(file, "deleted, no longer upstream"))
+      } else (remembered, Report.of(file, "no longer upstream, modified: kept, but no longer tracked"))
     }
 
   /** What `update` would do, without writing anything. */
@@ -150,7 +147,8 @@ final class Project(root: os.Path, upstream: Upstream) {
           }
       }
     }
-    changed ++ plan.gone.map(Report.of(_, "deleted upstream")) ++ plan.orphaned.map(Report.of(_, "no longer in rudy.toml")) ++
+    changed ++ plan.gone.filterNot(_.gone).map(Report.of(_, "deleted upstream")) ++
+      plan.orphaned.filterNot(_.gone).map(Report.of(_, "no longer in rudy.toml")) ++
       plan.skipped
   }
 
@@ -165,18 +163,11 @@ final class Project(root: os.Path, upstream: Upstream) {
 
     def isSelected(name: String): Boolean = names.isEmpty || names.contains(name)
     val now = readClock()
-    val manifestText = readIfExists(manifestPath)
     // None when nothing changed. A dependency that fails does not hold up the others.
     def planDependency(d: Dependency): Either[DomainError, Option[List[Step]]] = {
       val own = locked.filter(_.name == d.name)
-      try {
-        val steps = fetchIfChanged(d, own, mode).map(planSteps(d, _, locked, own, now))
-        steps.map(findVanished(d, _)).filter(_.nonEmpty && mode != UpdateMode.Keep).foreach { mappings =>
-          if (Manifest.removeFiles(manifestText, d.name, mappings).isLeft)
-            throw NotFoundError(s"no longer upstream, remove it from $ManifestName: ${mappings.map(_.src).mkString(", ")}")
-        }
-        Right(steps)
-      } catch { case e: DomainError => Left(e) }
+      try Right(fetchIfChanged(d, own, mode).map(planSteps(d, _, locked, own, now)))
+      catch { case e: DomainError => Left(e) }
     }
     val planned = fetchInParallel(dependencies.filter(d => isSelected(d.name)))(planDependency).toList.sortBy(_._1.name)
     val failed = planned.collect { case (d, Left(e)) => d -> e }
@@ -286,8 +277,9 @@ final class Project(root: os.Path, upstream: Upstream) {
     if (changed.nonEmpty && !force)
       throw ForbiddenError(s"locally modified: ${changed.map(_.path).mkString(", ")} (use --force to delete, or eject)")
     untrack(name, files)
-    files.foreach(deleteLocal)
-    Report(name, None, "removed") :: files.map(Report.of(_, "deleted"))
+    val installed = files.filterNot(_.gone)
+    installed.foreach(deleteLocal)
+    Report(name, None, "removed") :: installed.map(Report.of(_, "deleted"))
   }
 
   def eject(name: String): List[Report] = withLock {
@@ -296,7 +288,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     untrack(name, files)
     files.filter(_.snippet.isBlock).foreach(f => editLocal(f)(Block.removeMarkers(_, f.name, f.path)))
     Report(name, None, "no longer tracked") ::
-      files.map(f => Report.of(f, if (f.snippet.isBlock) "text kept, markers removed" else "file kept"))
+      files.filterNot(_.gone).map(f => Report.of(f, if (f.snippet.isBlock) "text kept, markers removed" else "file kept"))
   }
 
   private def findDependencyFiles(name: String): List[LockedFile] = {
@@ -312,7 +304,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** The files of a dependency, or the one file at a path. A name wins, `./name` is always a path. */
   private def findFiles(target: String): List[LockedFile] = {
-    val locked = loadLockfile()
+    val locked = loadLockfile().filterNot(_.gone)
     locked.filter(_.name == target) match {
       case Nil =>
         val path = ProjectPath.parse(target).toTry.get
@@ -367,7 +359,8 @@ final class Project(root: os.Path, upstream: Upstream) {
   ): List[Step] =
     selectFiles(dependency, snapshot, installed).map { (dest, whole, snippet) =>
       val target = (dest, Option.when(snippet.isBlock)(dependency.name))
-      val current = locked.find(_.target == target)
+      // A file that comes back is new, unless a modified copy is still here.
+      val current = locked.find(_.target == target).filter(f => !f.gone || readLocal(f).nonEmpty).map(_.copy(gone = false))
       val remote = snippet.extract(whole)
       val file = lockFile(dependency, dest, whole, snapshot, current, now)
       Step(file.copy(baseHash = remote.hash, localHash = remote.hash, snippet = snippet), remote, current)

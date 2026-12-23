@@ -448,21 +448,29 @@ class ProjectSuite extends munit.FunSuite {
       List("a", "one", "dir/x", "mine", "dir/Mine").map(f => os.exists(s.root / os.SubPath(f))),
       List(false, false, false, true, true)
     )
-    // rudy.toml follows, or the next update and install would fail.
-    assertEquals(Manifest.parse(s.read("rudy.toml")).map(_.dependencies.flatMap(_.files.map(_.dst.toString))), Right(List("stays")))
-    assertEquals(s.update(), Map("stays" -> "clean"))
+    assertEquals(s.read("rudy.toml"), before)
+
+    // The entries still in rudy.toml do no harm.
+    val gone = "gone upstream, still listed in rudy.toml"
+    val stale = Map("a" -> gone, "one" -> gone, "dir/x" -> gone, "mine" -> gone, "dir/Mine" -> gone)
+    assertEquals(s.outdated(), Map.empty)
+    val again = s.project.update(Nil, UpdateMode.Safe)
+    assertEquals((toOutcomes(again), again.exists(_.problem)), (stale + ("stays" -> "clean"), false))
     assertEquals(toOutcomes(s.project.install()), Map("stays" -> "clean"))
+    assertEquals((s.states()("a"), s.states()("stays")), (FileState.Gone, FileState.Clean))
+    assertEquals(s.read("mine"), "local")
+
+    // What comes back is installed again, and a modified copy gets the usual treatment.
+    s.remote.push("acme/ui", Main, "sha3", "stays" -> "2", "a" -> "3", "mine" -> "3")
+    assertEquals(s.update("ui"), stale - "one" ++ Map("a" -> "added", "mine" -> "conflict", "stays" -> "clean"))
+    s.write("rudy.toml", s.read("rudy.toml").replace("  { src = \"dir\", dst = \"dir\" },\n", ""))
+    assertEquals(s.update("ui").keySet, Set("a", "mine", "stays"))
+    s.project.remove("one", force = false)
+    assertEquals(s.states().keySet, Set("a", "mine", "stays"))
 
     val r = setup()
     r.project.update(Nil, UpdateMode.Reset)
     assertEquals(os.walk(r.root).filter(os.isFile).map(_.last).filterNot(_.startsWith("rudy.")).toSet - ".gitignore" - "lock", Set("stays"))
-
-    // An entry rudy cannot remove from rudy.toml skips the dependency.
-    val t = setup()
-    t.write("rudy.toml", t.read("rudy.toml").replace("files = [\n  {", "files = [{"))
-    val report = t.update()("ui")
-    assert(report.startsWith("skipped, no longer upstream, remove it from rudy.toml: a"), report)
-    assertEquals((t.read("a"), t.read("stays")), ("1", "1"))
   }
 
   test("an unreachable upstream leaves everything as it was") {

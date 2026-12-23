@@ -138,11 +138,13 @@ class IntegrationSuite extends munit.FunSuite {
     assert(report.contains("vendor/lib/new: added") && report.contains("vendor/lib/gone: deleted, no longer upstream"), report)
     assertEquals((project.read("vendor/lib/a"), project.read("all/lib/a"), project.read("pinned")), ("2", "1", "1"))
 
-    // A file listed by name goes too, with its entry in rudy.toml.
+    // A file listed by name goes too. Its entry stays, and is no error from now on.
     upstream.git("rm", "-q", "docs/x.md")
     upstream.commit()
     project.rudy("update")
-    assertEquals((project.exists("vendor/x.md"), project.read("rudy.toml").contains("docs/x.md")), (false, false))
+    assertEquals((project.exists("vendor/x.md"), project.read("rudy.toml").contains("docs/x.md")), (false, true))
+    assert(project.rudy("update").contains("vendor/x.md: gone upstream"))
+    project.rudy("install")
 
     // A typo skips only its own dependency.
     upstream.commit("lib/a" -> "3")

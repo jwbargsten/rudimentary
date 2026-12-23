@@ -47,7 +47,8 @@ class FormatSuite extends munit.FunSuite {
         Some(LineRange(Bound.Match("^\\s*\"a\"", false), Some(Bound.Match("b/c", true)))),
         Some("\t"),
         Some("/* */")
-      )
+      ),
+      gone = true
     )
     val text = Lockfile.render(List(block, conflict, clean))
     assert(text.contains("\nversion = 1\n") && text.contains("state = \"conflict\"") && text.contains("tag = \"v1\""), text)
