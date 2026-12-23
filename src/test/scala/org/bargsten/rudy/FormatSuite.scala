@@ -15,7 +15,7 @@ class FormatSuite extends munit.FunSuite {
       |  { src = "icons", dst = "src/icons" }
       |]
       |""".stripMargin
-  private val hello = "# greeting\n[[dependency]]\nname = \"hello\"\nsource = \"https://example.com/i.svg\"\ndst = \"i.svg\"\n"
+  private val hello = "# greeting\n[[dependency]]\nname = \"hello\"\nsource = \"https://example.com/i.svg\"\ntarget = \"i.svg\"\n"
 
   private def mapping(path: String, to: String): Mapping = Mapping(os.SubPath(path), os.SubPath(to))
 
@@ -76,7 +76,7 @@ class FormatSuite extends munit.FunSuite {
     assert(withBlocks.contains("dst = \".gitignore\", range = [2, \"+3\"], block = true },"), withBlocks)
     assert(withBlocks.contains("dst = \"x.json\", indent = 2, block = true, comment = \"//\" },"), withBlocks)
     val ignores = Dependency("ignores", Source.Url("https://example.com/i"), Version.Default, List(blocks.head.copy(src = os.sub)))
-    assert(Manifest.append(withBlocks, ignores).exists(_.endsWith("dst = \".gitignore\"\nrange = [2, \"+3\"]\nblock = true\n")))
+    assert(Manifest.append(withBlocks, ignores).exists(_.endsWith("target = \".gitignore\"\nrange = [2, \"+3\"]\nblock = true\n")))
 
     val inline = "[[dependency]]\nname = \"ui\"\nsource = \"github:acme/ui\"\nfiles = [{ src = \"a\", dst = \"a\" }]\n"
     assert(Manifest.parse(inline).isRight)
@@ -98,7 +98,7 @@ class FormatSuite extends munit.FunSuite {
     val bad = Map(
       "typo in key" -> ui.replace("branch", "brunch"),
       "no files" -> ui.take(ui.indexOf("files = ")),
-      "dst and files" -> ui.replace("branch = \"main\"", "dst = \"x\""),
+      "target and files" -> ui.replace("branch = \"main\"", "target = \"x\""),
       "branch and tag" -> ui.replace("branch = \"main\"", "branch = \"main\"\ntag = \"v1\""),
       "short commit" -> ui.replace("branch = \"main\"", "ref = \"7fd1a60\""),
       "escapes the project" -> ui.replace("src/button.tsx", "../button.tsx"),
@@ -120,7 +120,7 @@ class FormatSuite extends munit.FunSuite {
       "branch of a URL" -> (hello + "branch = \"main\"\n"),
       "bad name" -> hello.replace("\"hello\"", "\"a b\""),
       "same name twice" -> (hello + hello.replace("i.svg", "j.svg")),
-      "table form" -> "[dependencies.ui]\nsource = \"github:acme/ui\"\ndst = \"ui\"\n",
+      "table form" -> "[dependencies.ui]\nsource = \"github:acme/ui\"\ntarget = \"ui\"\n",
       "not TOML" -> "[[dependency"
     )
     assert(Manifest.parse(ui + hello).isRight)

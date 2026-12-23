@@ -106,7 +106,7 @@ object Dependency {
   def of(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Dependency] = source match {
     case _ if !name.matches("[A-Za-z0-9_-]+")           => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
     case _ if files.isEmpty                             => Left(DecodeError(s"$name: no files"))
-    case _: Source.Url if files.exists(_.src != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'dst'"))
+    case _: Source.Url if files.exists(_.src != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'target'"))
     case _: (Source.Url | Source.Local) if version != Version.Default =>
       Left(DecodeError(s"$name: only repositories have branches, tags and refs"))
     case _ => Right(Dependency(name, source, version, files.sortBy(m => (m.src.toString, m.dst.toString))))

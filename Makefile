@@ -1,4 +1,4 @@
-.PHONY: help dev lint fmt test build clean dist
+.PHONY: help dev lint fmt test test-integration build clean dist
 .DEFAULT_GOAL := help
 
 SCALA_CLI := scala-cli --power
@@ -16,8 +16,12 @@ lint: ## check formatting
 fmt: ## format the sources
 	$(SCALA_CLI) fmt . < /dev/null
 
-test: ## run the tests on Scala Native
+test: ## run the unit tests on Scala Native
 	$(SCALA_CLI) test . < /dev/null
+
+# IntegrationSuite is skipped without RUDY_BINARY. scala-cli cannot select suites on Native, so the unit tests run too.
+test-integration: dev ## run all tests, also those of the binary against local git repositories
+	RUDY_BINARY=$(abspath target/rudy) $(SCALA_CLI) test . < /dev/null
 
 build: ## compile
 	$(SCALA_CLI) compile . < /dev/null
@@ -26,6 +30,6 @@ clean: ## delete build output
 	$(SCALA_CLI) clean . < /dev/null
 	rm -rf target dist
 
-dist: lint test ## build the optimised binary, dist/rudy
+dist: lint test-integration ## build the optimised binary, dist/rudy
 	mkdir -p dist
 	$(SCALA_CLI) package . --native-mode release-fast -o dist/rudy -f < /dev/null

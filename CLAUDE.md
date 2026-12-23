@@ -4,7 +4,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 
 ## Commands
 
-`make build`, `make test`, `make dev` (binary in `target/rudy`). Single suite: `scala-cli test . --test-only '*ProjectSuite'`.
+`make build`, `make test`, `make dev` (binary in `target/rudy`), `make test-integration` (all tests, also `IntegrationSuite`, which runs that binary). scala-cli cannot select suites on Native.
 
 ## Decisions
 
@@ -12,6 +12,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
   temporary directory, files read from its objects. Never a `.git` or checkout in the project, never the git program (tests use it).
 - Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.
 - `--overwrite` settles conflicts only, and only when git has the local version (`Git.isCommitted`). `--reset` gives up all local changes.
+- Names come in pairs: `source`/`target` for a dependency as a whole, `src`/`dst` for one of its `files`.
 - A `[[dependency]]` has a name: a collection of files from one source. `branch`, `tag` and `ref` are separate.
 - Refs are resolved to a commit SHA, URLs and local files to a content hash, before anything is written.
 - `range` and `indent` decide the content, `block` where it goes. Hashes are of the extracted text. A block is found by its markers only.

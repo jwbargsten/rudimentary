@@ -15,7 +15,7 @@ final case class Manifest(onConflict: Option[OnConflict], dependencies: List[Dep
 /** rudy.toml belongs to the user, so edits change only the affected lines and keep comments. */
 object Manifest {
   private val Header = "[[dependency]]"
-  private val keys = Set("name", "source", "dst", "files", "on_conflict") ++ Version.keys ++ Snippet.keys
+  private val keys = Set("name", "source", "target", "files", "on_conflict") ++ Version.keys ++ Snippet.keys
 
   def parse(text: String): Either[DecodeError, Manifest] = for {
     root <- TomlTable.parse(Project.ManifestName, text, Set("dependency", "on_conflict"))
@@ -35,9 +35,9 @@ object Manifest {
     tag <- table.findString("tag")
     ref <- table.findString("ref")
     version <- Version.of(branch, tag, ref)
-    dst <- table.findString("dst")
+    target <- table.findString("target")
     files <- table.findTables("files", Set("src", "dst") ++ Snippet.keys)
-    mappings <- parseMappings(name, table, dst, files)
+    mappings <- parseMappings(name, table, target, files)
     dependency <- Dependency.of(name, source, version, mappings)
     onConflict <- parseOnConflict(table)
   } yield dependency.copy(onConflict = onConflict)
@@ -45,10 +45,10 @@ object Manifest {
   private def parseMappings(
       name: String,
       table: TomlTable,
-      dst: Option[String],
+      target: Option[String],
       files: List[TomlTable]
   ): Either[DecodeError, List[Mapping]] =
-    (dst, files) match {
+    (target, files) match {
       case (Some(dest), Nil) =>
         for {
           path <- ProjectPath.parseDestination(dest)
@@ -57,7 +57,7 @@ object Manifest {
       case (None, _ :: _) if table.findKey(Snippet.keys).nonEmpty =>
         Left(DecodeError(s"$name: '${table.findKey(Snippet.keys).mkString}' belongs to an entry of 'files'"))
       case (None, _ :: _) => TomlTable.traverse(files)(parseMapping)
-      case _              => Left(DecodeError(s"$name: needs either 'dst' for the whole source or 'files'"))
+      case _              => Left(DecodeError(s"$name: needs either 'target' for the whole source or 'files'"))
     }
 
   private def parseMapping(table: TomlTable): Either[DecodeError, Mapping] = for {
@@ -82,7 +82,7 @@ object Manifest {
     val fields = List("name" -> dependency.name, "source" -> dependency.source.toString) ++ dependency.version.toField
     val files = dependency.files match {
       case List(Mapping(os.sub, dst, snippet)) =>
-        (("dst" -> quote(dst.toString)) :: snippet.toFields(dst)).map((key, value) => s"$key = $value\n").mkString
+        (("target" -> quote(dst.toString)) :: snippet.toFields(dst)).map((key, value) => s"$key = $value\n").mkString
       case mappings => s"files = [\n${mappings.map(renderMapping).mkString}]\n"
     }
     val before = if (text.isBlank) "" else text.stripTrailing + "\n\n"

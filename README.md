@@ -37,7 +37,7 @@ the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and
 - `rudy.lock`: the exact version and hashes of every file. Commit it.
 - `.rudy/`: cache of base and incoming versions. Ignores itself in git, can be deleted.
 
-A dependency is a named collection of files from one source. It has either `files`, or `dst` for the source as a whole:
+A dependency is a named collection of files from one source. It has either `files`, or `target` for the source as a whole:
 
 ```toml
 [[dependency]]
@@ -52,7 +52,7 @@ files = [
 [[dependency]]
 name = "lint"
 source = "https://example.com/lint.yml"
-dst = ".github/workflows/lint.yml"
+target = ".github/workflows/lint.yml"
 ```
 
 URLs and local paths have no commits: their version is the content hash. `install` can only restore them from the cache or while the
@@ -67,7 +67,7 @@ files = [
 ]
 ```
 
-These keys work for single files, also next to a `dst` for the source as a whole:
+These keys work for single files, also next to a `target` for the source as a whole:
 
 - `range = [start, end]`: the lines to take. Without `end`, up to the end of the file. No match is an error.
   - `start`: a line number or `"/regex/"`, the first line that matches.
@@ -127,4 +127,5 @@ on_conflict = "keep"
 ## Building
 
 Needs scala-cli, clang, libcurl, zlib, libidn2 and libgit2 1.7 or newer (`brew install libidn2 libgit2`). `make help` lists the targets.
+`make test-integration` also runs the real binary against git repositories it creates in a temporary directory. It needs git, but no network.
 `rudy diff` calls the system's `diff`.
