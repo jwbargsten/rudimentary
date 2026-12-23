@@ -84,12 +84,12 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** Restores missing files at their locked version. Never looks at refs and never touches a file that exists. */
   def install(): List[Report] = withLock {
-    val (gone, locked) = loadLockfile().partition(_.gone)
-    verifyLockfileCurrent(loadManifest(), gone ++ locked)
+    val (empty, locked) = loadLockfile().partition(_.empty)
+    verifyLockfileCurrent(loadManifest(), empty ++ locked)
     val (missing, present) = locked.partition(readLocal(_).isEmpty)
     restoreCache(missing ++ present.filter(_.incoming.nonEmpty))
     missing.foreach(restoreLocal)
-    saveLockfile(gone ++ present ++ missing.map(f => f.copy(localHash = f.baseHash)))
+    saveLockfile(empty ++ present ++ missing.map(f => f.copy(localHash = f.baseHash)))
     missing.map(f => Report.of(f, "restored")) ++ present.map(f => Report.of(f, findState(f).label))
   }
 
@@ -110,20 +110,20 @@ final class Project(root: os.Path, upstream: Upstream) {
     saveLockfile(updated.map(_._1) ++ gone.flatMap(_._1) ++ plan.upToDate ++ plan.unselected)
     updated.map(_._2) ++
       gone.map(_._2) ++
-      plan.orphaned.filterNot(_.gone).map(Report.of(_, "no longer in rudy.toml, file kept")) ++
+      plan.orphaned.filterNot(_.empty).map(Report.of(_, "no longer in rudy.toml, file kept")) ++
       plan.upToDate.map(f => Report.of(f, findState(f).label)) ++
       plan.skipped
   }
 
   /** Deletes a file that upstream no longer has. A modified one stays, but is no longer tracked. When its entry in rudy.toml has nothing
-    * left upstream, the lockfile remembers the file as gone, to tell the entry from a typo.
+    * left upstream, the lockfile remembers the file as empty, to tell the entry from a typo.
     */
   private def dropGone(file: LockedFile, vanished: Boolean, mode: UpdateMode): (Option[LockedFile], Report) =
-    if (file.gone) (Option.when(vanished)(file), Report.of(file, s"gone upstream, still listed in $ManifestName"))
+    if (file.empty) (Option.when(vanished)(file), Report.of(file, s"gone upstream, still listed in $ManifestName"))
     else if (mode == UpdateMode.Keep) (Some(file), Report.of(file, "deleted upstream, kept"))
     else {
       clearCache(file)
-      val remembered = Option.when(vanished)(file.copy(gone = true, incoming = None))
+      val remembered = Option.when(vanished)(file.copy(empty = true, incoming = None))
       if (mode == UpdateMode.Reset || hashLocal(file).forall(_ == file.baseHash)) {
         deleteLocal(file)
         (remembered, Report.of(file, "deleted, no longer upstream"))
@@ -147,8 +147,8 @@ final class Project(root: os.Path, upstream: Upstream) {
           }
       }
     }
-    changed ++ plan.gone.filterNot(_.gone).map(Report.of(_, "deleted upstream")) ++
-      plan.orphaned.filterNot(_.gone).map(Report.of(_, "no longer in rudy.toml")) ++
+    changed ++ plan.gone.filterNot(_.empty).map(Report.of(_, "deleted upstream")) ++
+      plan.orphaned.filterNot(_.empty).map(Report.of(_, "no longer in rudy.toml")) ++
       plan.skipped
   }
 
@@ -277,7 +277,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     if (changed.nonEmpty && !force)
       throw ForbiddenError(s"locally modified: ${changed.map(_.path).mkString(", ")} (use --force to delete, or eject)")
     untrack(name, files)
-    val installed = files.filterNot(_.gone)
+    val installed = files.filterNot(_.empty)
     installed.foreach(deleteLocal)
     Report(name, None, "removed") :: installed.map(Report.of(_, "deleted"))
   }
@@ -288,7 +288,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     untrack(name, files)
     files.filter(_.snippet.isBlock).foreach(f => editLocal(f)(Block.removeMarkers(_, f.name, f.path)))
     Report(name, None, "no longer tracked") ::
-      files.filterNot(_.gone).map(f => Report.of(f, if (f.snippet.isBlock) "text kept, markers removed" else "file kept"))
+      files.filterNot(_.empty).map(f => Report.of(f, if (f.snippet.isBlock) "text kept, markers removed" else "file kept"))
   }
 
   private def findDependencyFiles(name: String): List[LockedFile] = {
@@ -304,7 +304,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   /** The files of a dependency, or the one file at a path. A name wins, `./name` is always a path. */
   private def findFiles(target: String): List[LockedFile] = {
-    val locked = loadLockfile().filterNot(_.gone)
+    val locked = loadLockfile().filterNot(_.empty)
     locked.filter(_.name == target) match {
       case Nil =>
         val path = ProjectPath.parse(target).toTry.get
@@ -360,7 +360,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     selectFiles(dependency, snapshot, installed).map { (dest, whole, snippet) =>
       val target = (dest, Option.when(snippet.isBlock)(dependency.name))
       // A file that comes back is new, unless a modified copy is still here.
-      val current = locked.find(_.target == target).filter(f => !f.gone || readLocal(f).nonEmpty).map(_.copy(gone = false))
+      val current = locked.find(_.target == target).filter(f => !f.empty || readLocal(f).nonEmpty).map(_.copy(empty = false))
       val remote = snippet.extract(whole)
       val file = lockFile(dependency, dest, whole, snapshot, current, now)
       Step(file.copy(baseHash = remote.hash, localHash = remote.hash, snippet = snippet), remote, current)

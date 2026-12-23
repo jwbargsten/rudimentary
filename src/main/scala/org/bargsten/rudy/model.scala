@@ -143,7 +143,7 @@ final case class LockedFile(
     localHash: String,
     incoming: Option[Incoming],
     snippet: Snippet = Snippet.Whole,
-    gone: Boolean = false
+    empty: Boolean = false
 ) {
 
   /** What is installed: a whole file, or the block of a dependency in a file. */
@@ -153,14 +153,14 @@ final case class LockedFile(
 }
 
 enum FileState {
-  case Clean, Modified, Conflict, Deleted, Gone
+  case Clean, Modified, Conflict, Deleted, Empty
 
   def label: String = toString.toLowerCase
 }
 
 object FileState {
   def of(file: LockedFile, localHash: Option[String]): FileState =
-    if (file.gone) Gone
+    if (file.empty) Empty
     else if (file.incoming.nonEmpty) Conflict
     else
       localHash match {

@@ -457,7 +457,7 @@ class ProjectSuite extends munit.FunSuite {
     val again = s.project.update(Nil, UpdateMode.Safe)
     assertEquals((toOutcomes(again), again.exists(_.problem)), (stale + ("stays" -> "clean"), false))
     assertEquals(toOutcomes(s.project.install()), Map("stays" -> "clean"))
-    assertEquals((s.states()("a"), s.states()("stays")), (FileState.Gone, FileState.Clean))
+    assertEquals((s.states()("a"), s.states()("stays")), (FileState.Empty, FileState.Clean))
     assertEquals(s.read("mine"), "local")
 
     // What comes back is installed again, and a modified copy gets the usual treatment.

@@ -16,7 +16,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 - A `[[dependency]]` has a name: a collection of files from one source. `branch`, `tag` and `ref` are separate.
 - Refs are resolved to a commit SHA, URLs and local files to a content hash, before anything is written.
 - `range` and `indent` decide the content, `block` where it goes. Hashes are of the extracted text. A block is found by its markers only.
-- What vanishes upstream is deleted here. `update` never edits rudy.toml: rudy.lock marks the files of an entry with nothing left as `gone`,
+- What vanishes upstream is deleted here. `update` never edits rudy.toml: rudy.lock marks the files of an entry with nothing left as `empty`,
   which tells it from a typo.
 - rudy.lock has a format `version`. An incompatible change raises it.
 - `install` uses `resolved`, never `requested`.
