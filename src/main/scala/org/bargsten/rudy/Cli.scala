@@ -141,8 +141,20 @@ object Cli {
 
   /** Left without errors is a request for help. decline knows `--help` only as the first argument of a command. */
   def parse(args: List[String]): Either[Help, CliCommand] = args match {
-    case command :: rest if rest.contains("--help") => rudy.parse(List(command, "--help"))
-    case _                                          => rudy.parse(args)
+    case command :: rest if rest.contains("--help") => readHelp(command)
+    case command :: rest                            =>
+      val repeated = findRepeated(rest)
+      if (repeated.isEmpty) rudy.parse(args)
+      else readHelp(command).leftMap(_.withErrors(repeated.map(option => s"$option was given more than once")))
+    case Nil => rudy.parse(Nil)
+  }
+
+  private def readHelp(command: String): Either[Help, CliCommand] = rudy.parse(List(command, "--help"))
+
+  /** decline would silently take the last one. A lone `--` can be a comment style. */
+  private def findRepeated(args: List[String]): List[String] = {
+    val options = args.filter(a => a.startsWith("--") && a != "--").map(_.takeWhile(_ != '='))
+    options.diff(options.distinct).distinct
   }
 
   /** Without the options and commands, because the message would scroll away above them. */

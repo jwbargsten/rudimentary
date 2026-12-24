@@ -21,6 +21,10 @@ class MainSuite extends munit.FunSuite {
   }
 
   test("invalid command lines") {
+    val repeated = List("--dst was given more than once")
+    assertEquals(findErrors("add", "ui", "./src", "a", "--dst", "d1/", "b", "--dst", "d2/"), repeated)
+    assertEquals(findErrors("add", "ui", "./src", "--comment", "--", "--dst=d1/", "--dst", "d2/"), repeated)
+    assertEquals(findErrors("add", "ui", "./src", "--block", "--comment", "--"), Nil)
     assertEquals(findErrors("add", "ui", "nonsense").map(_.takeWhile(_ != ':')), List("invalid source 'nonsense'"))
     for (args <- List(Nil, List("nope"), List("add", "ui"), List("remove"), List("update", "--nope"), List("install", "x")))
       assert(findErrors(args*).nonEmpty, args)
