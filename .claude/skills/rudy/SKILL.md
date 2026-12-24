@@ -8,8 +8,7 @@ description: "Vendor files with the rudy CLI: install files, directories or snip
 rudy works like a package manager for single files. `rudy.toml` says what is wanted, `rudy.lock` which exact version is installed. A
 **dependency** is a named collection of files from one source.
 
-Run rudy in the directory that has `rudy.toml`. `rudy --help` lists all commands and options, `rudy <command> --help` those
-of one command.
+Run rudy in the directory that has `rudy.toml`. `rudy --help` lists the commands, `rudy <command> --help` the options of one.
 
 rudy never merges. When both the project and upstream changed a file, that is a **conflict**: rudy writes upstream's version over the file, and
 the project's version is in git. Bringing the two together is your job.

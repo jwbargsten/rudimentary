@@ -3,7 +3,7 @@
 //> using nativeVersion 0.5.14
 //> using options -feature -deprecation -Wunused:all
 //> using dep com.lihaoyi::os-lib::0.11.10
-//> using dep com.lihaoyi::mainargs::0.7.8
+//> using dep com.monovore::decline::2.6.2
 //> using dep com.lihaoyi::upickle::4.4.3
 //> using dep com.softwaremill.sttp.client4::core::4.2.0
 //> using dep com.indoorvivants::toml::0.3.0

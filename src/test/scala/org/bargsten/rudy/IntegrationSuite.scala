@@ -203,7 +203,7 @@ class IntegrationSuite extends munit.FunSuite {
     project.rudyFails("remove", "ui")("locally modified: mine")
     project.rudy("update", "--reset")
     assertEquals(project.read("mine"), "1\n")
-    project.rudyFails("update", "--reset", "--keep")("exclude each other")
+    project.rudyFails("update", "--reset", "--keep")("[--overwrite | --reset | --keep]")
   }
 
   test("parts of files, as files and as blocks") {

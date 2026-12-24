@@ -3,21 +3,38 @@ package org.bargsten.rudy
 import error.DecodeError
 
 class MainSuite extends munit.FunSuite {
-  test("options may follow paths") {
+  private def findErrors(args: String*): List[String] = Cli.parse(args.toList).left.toOption.toList.flatMap(_.errors)
+
+  test("options may stand anywhere") {
+    val source = Source.GitHub("a", "b")
+    val add = new CliCommand.Add("ui", source, List("x", "y"), Some("d/"), Version.Tag("v1"), None, Some("\t"), true, None, false)
+    val options = List("--dst", "d/", "--tag", "v1", "--indent", "\\t", "--block")
+    for (args <- List(options ++ List("ui", "github:a/b", "x", "y"), List("ui", "github:a/b", "x", "y") ++ options))
+      assertEquals(Cli.parse("add" :: args), Right(add))
+    val paths = List.tabulate(2000)(n => s"p$n")
     assertEquals(
-      Main.moveOptionsFirst(List("add", "ui", "github:a/b", "README", "--dst", "docs/", "--range", "1,2", "--block")),
-      List("add", "--dst", "docs/", "--range", "1,2", "--block", "ui", "github:a/b", "README")
+      Cli.parse("add" :: "ui" :: "github:a/b" :: paths),
+      Right(add.copy(paths = paths, dst = None, version = Version.Default, indent = None, block = false))
     )
+    assertEquals(Cli.parse(List("update", "ui", "--keep")), Right(CliCommand.Update(List("ui"), UpdateMode.Keep)))
+    assertEquals(Cli.parse(List("update")), Right(CliCommand.Update(Nil, UpdateMode.Safe)))
+  }
+
+  test("invalid command lines") {
+    assertEquals(findErrors("add", "ui", "nonsense").map(_.takeWhile(_ != ':')), List("invalid source 'nonsense'"))
+    for (args <- List(Nil, List("nope"), List("add", "ui"), List("remove"), List("update", "--nope"), List("install", "x")))
+      assert(findErrors(args*).nonEmpty, args)
+    for (args <- List(List("update", "--reset", "--keep"), List("add", "ui", "github:a/b", "x", "--tag", "v1", "--branch", "main")))
+      assert(findErrors(args*).nonEmpty, args)
   }
 
   test("help for all commands or for one") {
+    def readHelp(args: String*): String = Cli.parse(args.toList).left.toOption.filter(_.errors.isEmpty).mkString
     val table = "rudy update --keep        stays"
-    val all = Main.renderHelp(List("--help")).mkString
-    assert(all.contains("--dst <str>") && all.contains(table), all)
-    val update = Main.renderHelp(List("update", "--help")).mkString
-    assert(update.startsWith("update\n") && update.contains(table) && !update.contains("--dst"), update)
-    assert(Main.renderHelp(List("add", "ui", "--help")).exists(h => h.contains("--dst") && !h.contains(table)))
-    assertEquals(List(List("nope", "--help"), List("update"), Nil).flatMap(Main.renderHelp), Nil)
+    assert(readHelp("--help").contains(table))
+    val update = readHelp("update", "--help")
+    assert(update.contains("Usage: rudy update") && update.contains(table) && !update.contains("--dst"), update)
+    assert(readHelp("add", "ui", "--help").contains("--dst"))
   }
 
   test("destinations") {

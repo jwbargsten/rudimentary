@@ -27,6 +27,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 
 ## Layout (`org.bargsten.rudy`)
 
+- `Cli.scala`: the command line and its help (decline), parsed into a `CliCommand`. `Main.scala` runs it and prints.
 - `Project.scala`: the commands. Fetch and check everything first, then write. Every command that writes files asks `findBlockedPath` or
   `findObstacle` before the first one.
 - `Cache.scala`: copies of base and incoming versions in `.rudy/`. Nothing else knows their paths, and only copies with the locked hash count.
