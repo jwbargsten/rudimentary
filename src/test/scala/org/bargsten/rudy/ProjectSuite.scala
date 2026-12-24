@@ -404,7 +404,8 @@ class ProjectSuite extends munit.FunSuite {
     s.add("branch", source, Version.Branch("same"), "lib/a" -> "branch")
     s.add("commit", source, Version.Ref(first), "lib/a" -> "commit")
     intercept[NotFoundError](s.add("x", source, Version.Branch("nope"), "lib" -> "x"))
-    intercept[NotFoundError](s.add("x", source, Version.Default, "nofile" -> "x"))
+    val missing = intercept[NotFoundError](s.add("x", source, Version.Default, "nofile" -> "x"))
+    assert(!missing.msg.contains("export-ignore"), missing.msg)
     assertEquals(
       os.walk(s.root / "lib").filter(os.isFile).map(_.relativeTo(s.root).toString).toSet,
       Set("lib/a", "lib/deep/run.sh", "lib/run.sh")
@@ -430,7 +431,8 @@ class ProjectSuite extends munit.FunSuite {
     s.add("good", repo, main, "x" -> "x", "dir" -> "dir")
     s.remote.push("acme/ui", Main, "sha2", "a" -> "2", "x" -> "2", "dir/c" -> "2")
     s.write("rudy.toml", s.read("rudy.toml").replace("src = \"b\"", "src = \"typo\""))
-    val skipped = "bad" -> "skipped, github:acme/ui: no file or directory 'typo' at sha2"
+    val skipped = "bad" -> ("skipped, github:acme/ui: no file or directory 'typo' at sha2 " +
+      "(if it is in the repository, it may be marked export-ignore: use a git+ source)")
     assertEquals(s.outdated().get("bad"), Some(skipped._2))
     val reports = s.project.update(Nil, UpdateMode.Safe)
     assertEquals(

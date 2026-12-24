@@ -45,6 +45,9 @@ A repository follows its default branch, unless `--branch`, `--tag` or `--ref` (
 the unencrypted `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh` are tried, and the host must be in `known_hosts`. Private repositories over
 `git+https` are not supported. Symlinks and submodules are skipped, and Git LFS files arrive as pointers.
 
+`github:` and `gitlab:` download archives, which lack the files that a repository marks `export-ignore` in its `.gitattributes`. In a directory, they
+are missing without an error. Use `git+https://` or `git+ssh://` to get them.
+
 ## Files
 
 - `rudy.toml`: what you asked for. Edit it freely, then run `rudy update`.

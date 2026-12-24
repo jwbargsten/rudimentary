@@ -450,6 +450,12 @@ final class Project(root: os.Path, upstream: Upstream) {
       .copy(version = origin.version)
   }
 
+  /** Archives made by GitHub and GitLab lack the files that the repository marks `export-ignore`. */
+  private def explainMissing(source: Source): String = source match {
+    case Source.GitHub(_, _) | Source.GitLab(_) => " (if it is in the repository, it may be marked export-ignore: use a git+ source)"
+    case _                                      => ""
+  }
+
   private def selectFiles(
       dependency: Dependency,
       snapshot: Snapshot,
@@ -459,7 +465,9 @@ final class Project(root: os.Path, upstream: Upstream) {
       val files = snapshot.files.filter(f => Selection(List(mapping.src)).includes(f.path))
       // What was installed from here has vanished upstream. What never was is a typo.
       if ((files.isEmpty && !dependency.wasInstalled(mapping, known)) || (snapshot.isFile && mapping.src != os.sub))
-        throw NotFoundError(s"${dependency.source}: no file or directory '${mapping.src}'${snapshot.commit.fold("")(c => s" at $c")}")
+        throw NotFoundError(
+          s"${dependency.source}: no file or directory '${mapping.src}'${snapshot.commit.fold("")(c => s" at $c")}${explainMissing(dependency.source)}"
+        )
       if (files.nonEmpty && !mapping.snippet.isEmpty && !snapshot.isFile && !files.exists(_.path == mapping.src.toString))
         throw ForbiddenError(s"${dependency.name}: '${
             if (mapping.src == os.sub) dependency.source else mapping.src
