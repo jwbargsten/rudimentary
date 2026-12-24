@@ -6,9 +6,6 @@ each one came from, and brings in upstream changes without silently losing yours
 It works for components, configs, CI workflows, agent skills or a few lines of a `.gitignore`, and the source needs no registry. rudy never
 merges: it overwrites a file or leaves it alone, and git shows you the difference.
 
-rudy is a fun project to try out [Scala Native](https://scala-native.org), but a serious one: it is tested, released and meant to be used. It is
-also young, so start with a personal project.
-
 ## Installation
 
 ```sh
@@ -215,7 +212,7 @@ rudy add rudy-skill github:jwbargsten/rudimentary .claude/skills/rudy --dst .cla
 
 ## Building
 
-rudy is written in Scala 3.
+rudy is written in Scala 3 on [Scala Native](https://scala-native.org).
 
 Needs scala-cli, clang, libcurl, zlib, libidn2 and libgit2 1.7 or newer (`brew install libidn2 libgit2`). `make help` lists the targets.
 
