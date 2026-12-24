@@ -18,6 +18,8 @@ class MainSuite extends munit.FunSuite {
     )
     assertEquals(Cli.parse(List("update", "ui", "--keep")), Right(CliCommand.Update(List("ui"), UpdateMode.Keep)))
     assertEquals(Cli.parse(List("--version")), Right(CliCommand.PrintVersion))
+    assertEquals(Cli.renderVersion(Some("abc1234")), s"${Cli.ProgramVersion} (abc1234)")
+    assertEquals(Cli.renderVersion(None), Cli.ProgramVersion)
     assertEquals(Cli.parse(List("update")), Right(CliCommand.Update(Nil, UpdateMode.Safe)))
   }
 

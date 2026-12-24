@@ -1,6 +1,7 @@
 //> using scala 3.10.1
 //> using platform native
 //> using nativeVersion 0.5.14
+//> using buildInfo
 //> using options -feature -deprecation -Wunused:all
 //> using dep com.lihaoyi::os-lib::0.11.10
 //> using dep com.monovore::decline::2.6.2

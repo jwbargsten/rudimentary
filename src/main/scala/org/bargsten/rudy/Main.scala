@@ -1,5 +1,7 @@
 package org.bargsten.rudy
 
+import scala.cli.build.BuildInfo
+
 import sttp.client4.curl.CurlBackend
 
 import error.{DecodeError, DomainError}
@@ -37,7 +39,7 @@ object Main {
     case CliCommand.Resolve(target)     => printReports(project.resolve(target))
     case CliCommand.Remove(name, force) => printReports(project.remove(name, force))
     case CliCommand.Eject(name)         => printReports(project.eject(name))
-    case CliCommand.PrintVersion        => println(Cli.ProgramVersion)
+    case CliCommand.PrintVersion        => println(Cli.renderVersion(BuildInfo.projectVersion))
   }
 
   private def exitWithError(message: String): Unit = {

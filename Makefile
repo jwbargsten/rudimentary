@@ -5,6 +5,9 @@ SCALA_CLI := scala-cli --power
 # Where to find libraries outside the default places, for example: --native-compile -I/x/include --native-linking -L/x/lib
 NATIVE_FLAGS ?=
 PROGRAM_VERSION := $(shell awk -F'"' '/val ProgramVersion/ {print $$2}' src/main/scala/org/bargsten/rudy/Cli.scala)
+# Shown by rudy --version. Empty outside of a git repository.
+COMMIT := $(shell git describe --always --dirty --abbrev=7 --exclude='*' 2>/dev/null)
+PACKAGE = $(SCALA_CLI) package . $(NATIVE_FLAGS) $(if $(COMMIT),--project-version $(COMMIT))
 PLATFORM := $(shell uname -sm | tr 'A-Z ' 'a-z-')
 # Names as in autoconf: sudo make install prefix=/usr/local
 prefix = $(HOME)/.local
@@ -16,7 +19,7 @@ help: ## this help
 
 dev: ## build an unoptimised binary, target/rudy
 	mkdir -p target
-	$(SCALA_CLI) package . $(NATIVE_FLAGS) -o target/rudy -f < /dev/null
+	$(PACKAGE) -o target/rudy -f < /dev/null
 
 lint: ## check formatting
 	$(SCALA_CLI) fmt --check . < /dev/null
@@ -40,12 +43,13 @@ clean: ## delete build output
 
 dist: lint test-integration ## build the optimised binary, dist/rudy
 	mkdir -p dist
-	$(SCALA_CLI) package . $(NATIVE_FLAGS) --native-mode release-fast -o dist/rudy -f < /dev/null
+	$(PACKAGE) --native-mode release-fast -o dist/rudy -f < /dev/null
 
 # Does not depend on dist, so that a failed upload can be retried.
 archive: ## pack dist/rudy for the releases page (needs make dist)
 	@test -f dist/rudy || { echo "run make dist first" >&2; exit 1; }
-	@test "$$(dist/rudy --version)" = "$(PROGRAM_VERSION)" || { echo "dist/rudy is not version $(PROGRAM_VERSION): run make dist" >&2; exit 1; }
+	@test "$$(dist/rudy --version)" = "$(PROGRAM_VERSION)$(if $(COMMIT), ($(COMMIT)))" || \
+	  { echo "dist/rudy was not built from this commit: run make dist" >&2; exit 1; }
 	tar -czf dist/rudy-$(PROGRAM_VERSION)-$(PLATFORM).tar.gz LICENSE THIRD-PARTY-LICENSES -C dist rudy
 
 check-tag: ## check that TAG is the version of the sources, or a release candidate of it

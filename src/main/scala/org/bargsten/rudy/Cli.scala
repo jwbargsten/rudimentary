@@ -35,6 +35,9 @@ object Cli {
   /** The Makefile reads it, and a release needs a tag with the same version. */
   val ProgramVersion = "0.1.0"
 
+  /** The Makefile passes the commit, which tells apart builds of the same version, such as release candidates. */
+  def renderVersion(commit: Option[String]): String = ProgramVersion + commit.fold("")(c => s" ($c)")
+
   private given Argument[Source] = toArgument("source")(Source.parse)
   private given Argument[LineRange] = toArgument("range")(LineRange.parseOption)
   private given Argument[Long | String] =
