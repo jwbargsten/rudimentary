@@ -208,4 +208,4 @@ See [RELEASE.md](RELEASE.md).
 
 ## License
 
-Apache License 2.0, see `LICENSE`.
+Apache License 2.0, see `LICENSE`. The licenses of the libraries in the binary are in `THIRD-PARTY-LICENSES`.

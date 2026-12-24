@@ -10,7 +10,8 @@ Your Mac builds and tests the macOS archive, GitHub builds the Linux one. The re
 
 ## Steps
 
-1. Set `ProgramVersion` in `src/main/scala/org/bargsten/rudy/Cli.scala`, without the `v`, and merge it to `main`.
+1. Set `ProgramVersion` in `src/main/scala/org/bargsten/rudy/Cli.scala`, without the `v`, and merge it to `main`. If the dependencies in
+   `project.scala` changed since the last release, bring `THIRD-PARTY-LICENSES` up to date, also for what they bring along.
 2. Build, tag and start the Linux build:
 
    ```sh
