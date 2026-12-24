@@ -12,7 +12,7 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
   temporary directory, files read from its objects. Never a `.git` or checkout in the project, never the git program (tests use it).
 - Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.
 - In a conflict, `update` overwrites by default, but only when git has the local version (`Git.isCommitted`): otherwise the dependency is
-  skipped. `on_conflict = "keep"` leaves the file alone. `--reset` gives up all local changes.
+  skipped. `--overwrite` does without that check. `on_conflict = "keep"` leaves the file alone. `--reset` gives up all local changes.
 - Names come in pairs: `source`/`target` for a dependency as a whole, `src`/`dst` for one of its `files`.
 - A `[[dependency]]` has a name: a collection of files from one source. `branch`, `tag` and `ref` are separate.
 - Refs are resolved to a commit SHA, URLs and local files to a content hash, before anything is written.

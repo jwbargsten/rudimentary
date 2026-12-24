@@ -354,6 +354,13 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(s.update(), outcomes + ("d/deleted" -> "deleted, not restored"))
     assertEquals((s.read("d/both"), s.read("d/mine"), s.states()("d/both")), ("2", "local", FileState.Clean))
 
+    // The option needs no commit, but settles only conflicts.
+    s.write("d/both", "local 3")
+    push("sha2b", "2b")
+    verifySkipped()
+    assertEquals(toOutcomes(s.project.update(Nil, UpdateMode.Overwrite))("d/both"), Project.OverwrittenForGood)
+    assertEquals((s.read("d/both"), s.read("d/mine"), os.exists(s.root / "d" / "deleted")), ("2b", "local", false))
+
     // The overwritten file is as good as upstream, it needs no commit to follow the next version.
     push("sha3", "3")
     assertEquals(s.update()("d/both"), "updated")

@@ -136,12 +136,13 @@ A file that already equals the new upstream version is simply recorded.
 
 | Option | Effect |
 |---|---|
-| `--overwrite` | the default: in a conflict, take the upstream version. Other local changes stay, deleted files stay deleted |
+| `--overwrite` | in a conflict, take the upstream version, even if git does not have yours. Other local changes stay, deleted files stay deleted |
 | `--reset` | set everything back to upstream: all local changes are lost, deleted files come back |
 | `--keep` | never write over an existing file. One that is not tracked yet stays as it is and is tracked as modified |
 
 After a conflict, git takes over: compare with `git diff`, take your lines back with `git checkout -p`, and commit. If your version of a
-conflicting file is not committed, the dependency is skipped and nothing of it is written.
+conflicting file is not committed, the dependency is skipped and nothing of it is written. `--overwrite` leaves out this check, so your version
+is lost.
 
 To keep your file instead, set `on_conflict` at the top of `rudy.toml`, in a `[[dependency]]`, or both. The setting of the dependency wins
 over the one at the top, and an option on the command line wins over both.

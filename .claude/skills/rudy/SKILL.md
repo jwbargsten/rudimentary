@@ -77,8 +77,8 @@ installed), **local** (on disk) and **incoming** (new upstream).
 
 ## Ask first
 
-These delete local changes without a way back, unless they are committed: `update --reset`, `add --force`, `remove --force`. Show the user
-`rudy diff <name>` and get their consent.
+These delete local changes without a way back, unless they are committed: `update --overwrite`, `update --reset`, `add --force`,
+`remove --force`. Show the user `rudy diff <name>` and get their consent.
 
 ## A fresh clone
 

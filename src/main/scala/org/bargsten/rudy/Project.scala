@@ -50,6 +50,9 @@ object Project {
 
   /** The outcome of `update` when a conflict was settled by the new upstream version. */
   val Overwritten = "overwritten, compare with git diff"
+
+  /** The same with `--overwrite`, when git does not have the local version. */
+  val OverwrittenForGood = "overwritten, your version was not committed to git"
 }
 
 /** The commands. Everything is fetched and checked before the first file is written. */
@@ -189,7 +192,9 @@ final class Project(root: os.Path, upstream: Upstream) {
       val waiver = Option.when(mode != UpdateMode.Reset)("--keep keeps it, --reset overwrites it")
       val written = plan.steps.filter(s => s.isNew || mode == UpdateMode.Reset)
       val found = written.flatMap(s => findObstacle(s, plan.deleted, waiver).map(s.latest.name -> _)) ++
-        plan.steps.flatMap(s => findUncommitted(s, manifest.chooseMode(s.latest.name, mode)).map(s.latest.name -> _))
+        plan.steps
+          .filter(_ => mode != UpdateMode.Overwrite)
+          .flatMap(s => findUncommitted(s, manifest.chooseMode(s.latest.name, mode)).map(s.latest.name -> _))
       val obstacles = found.groupMap(_._1)(_._2)
       if (obstacles.isEmpty) plan
       else
@@ -258,8 +263,10 @@ final class Project(root: os.Path, upstream: Upstream) {
       case (UpdateAction.Nothing, _) if change.nonEmpty => (adoptBase(latest, step.remote), s"updated, ${change.mkString}")
       case (UpdateAction.KeepLocal, Some(current)) if change.nonEmpty && latest.base.hash == current.base.hash =>
         (adoptBase(latest, step.remote), s"modified, ${change.mkString}")
-      case (UpdateAction.Overwrite, _)                            => (writeUpstream(latest, step.remote), "updated")
-      case (UpdateAction.OverwriteConflict, _)                    => (writeUpstream(latest, step.remote), Overwritten)
+      case (UpdateAction.Overwrite, _)         => (writeUpstream(latest, step.remote), "updated")
+      case (UpdateAction.OverwriteConflict, _) =>
+        val outcome = if (Git.isCommitted(root / latest.path)) Overwritten else OverwrittenForGood
+        (writeUpstream(latest, step.remote), outcome)
       case (UpdateAction.Nothing, _)                              => (adoptBase(latest, step.remote), "clean")
       case (UpdateAction.KeepDeleted, _)                          => (adoptBase(latest, step.remote), "deleted, not restored")
       case (UpdateAction.KeepLocal | UpdateAction.Conflict, None) =>
@@ -463,12 +470,12 @@ final class Project(root: os.Path, upstream: Upstream) {
       }
     }
 
-  /** Git is the only place where the overwritten version survives, so it must be there. */
+  /** Git is the only place where the overwritten version survives, so it must be there, unless the user asks for `--overwrite`. */
   private def findUncommitted(step: Step, mode: UpdateMode): Option[String] = {
     val path = step.latest.path
     val isOverwritten = !step.isNew && decide(step, mode) == UpdateAction.OverwriteConflict
     Option.when(isOverwritten && !Git.isCommitted(root / path)) {
-      s"'$path' changed here and upstream, and your version is not committed to git (commit it, use --keep, or set on_conflict = \"keep\")"
+      s"'$path' changed here and upstream, and your version is not committed to git (commit it, or use --overwrite or --keep)"
     }
   }
 
