@@ -1,10 +1,10 @@
-.PHONY: help dev lint fmt test test-integration build clean dist archive check-tag install
+.PHONY: help dev lint fmt test test-integration build clean dist archive check-tag release install
 .DEFAULT_GOAL := help
 
 SCALA_CLI := scala-cli --power
 # Where to find libraries outside the default places, for example: --native-compile -I/x/include --native-linking -L/x/lib
 NATIVE_FLAGS ?=
-VERSION := $(shell awk -F'"' '/val ProgramVersion/ {print $$2}' src/main/scala/org/bargsten/rudy/Cli.scala)
+PROGRAM_VERSION := $(shell awk -F'"' '/val ProgramVersion/ {print $$2}' src/main/scala/org/bargsten/rudy/Cli.scala)
 PLATFORM := $(shell uname -sm | tr 'A-Z ' 'a-z-')
 # Names as in autoconf: sudo make install prefix=/usr/local
 prefix = $(HOME)/.local
@@ -45,11 +45,15 @@ dist: lint test-integration ## build the optimised binary, dist/rudy
 # Does not depend on dist, so that a failed upload can be retried.
 archive: ## pack dist/rudy for the releases page (needs make dist)
 	@test -f dist/rudy || { echo "run make dist first" >&2; exit 1; }
-	@test "$$(dist/rudy --version)" = "$(VERSION)" || { echo "dist/rudy is not version $(VERSION): run make dist" >&2; exit 1; }
-	tar -czf dist/rudy-$(VERSION)-$(PLATFORM).tar.gz -C dist rudy
+	@test "$$(dist/rudy --version)" = "$(PROGRAM_VERSION)" || { echo "dist/rudy is not version $(PROGRAM_VERSION): run make dist" >&2; exit 1; }
+	tar -czf dist/rudy-$(PROGRAM_VERSION)-$(PLATFORM).tar.gz -C dist rudy
 
 check-tag: ## check that TAG is the version of the sources, or a release candidate of it
-	@case "$(TAG)" in "v$(VERSION)"|"v$(VERSION)-rc"*) ;; *) echo "usage: make check-tag TAG=v$(VERSION)" >&2; exit 1;; esac
+	@case "$(TAG)" in "v$(PROGRAM_VERSION)"|"v$(PROGRAM_VERSION)-rc"*) ;; *) echo "usage: make check-tag TAG=v$(PROGRAM_VERSION)" >&2; exit 1;; esac
+
+release: ## tag main, push the tag and start the release workflow: make VERSION=v0.1.0 release
+	@test -n "$(VERSION)" || { echo "usage: make VERSION=v$(PROGRAM_VERSION) release" >&2; exit 1; }
+	./script/release "$(VERSION)"
 
 # Does not depend on dist, so that sudo never builds.
 install: ## install dist/rudy to prefix/bin, by default ~/.local/bin (needs make dist)
