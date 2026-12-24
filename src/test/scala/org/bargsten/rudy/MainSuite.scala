@@ -10,6 +10,16 @@ class MainSuite extends munit.FunSuite {
     )
   }
 
+  test("help for all commands or for one") {
+    val table = "rudy update --keep        stays"
+    val all = Main.renderHelp(List("--help")).mkString
+    assert(all.contains("--dst <str>") && all.contains(table), all)
+    val update = Main.renderHelp(List("update", "--help")).mkString
+    assert(update.startsWith("update\n") && update.contains(table) && !update.contains("--dst"), update)
+    assert(Main.renderHelp(List("add", "ui", "--help")).exists(h => h.contains("--dst") && !h.contains(table)))
+    assertEquals(List(List("nope", "--help"), List("update"), Nil).flatMap(Main.renderHelp), Nil)
+  }
+
   test("destinations") {
     val repo = Source.GitHub("a", "b")
     def choose(source: Source, paths: List[String], to: Option[String]): List[(String, String)] =

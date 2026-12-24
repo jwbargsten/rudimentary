@@ -1,6 +1,6 @@
 package org.bargsten.rudy
 
-import mainargs.{arg, main, Flag, Leftover, ParserForMethods}
+import mainargs.{arg, main, Flag, Leftover, ParserForMethods, Renderer}
 import sttp.client4.curl.CurlBackend
 
 import error.{DecodeError, DomainError}
@@ -186,5 +186,39 @@ object Main {
     sys.exit(1)
   }
 
-  def main(args: Array[String]): Unit = ParserForMethods(this).runOrExit(moveOptionsFirst(args.toList))
+  private val HelpWidth = 100
+
+  /** mainargs would wrap a table like a paragraph. */
+  private val UpdateTable =
+    """What update does with your changes. A conflict is a file that you and upstream both changed:
+      |
+      |                            conflict,         conflict,                    other files
+      |                            yours committed   yours not committed          you changed
+      |  rudy update               overwritten       dependency skipped           stay
+      |  rudy update --overwrite   overwritten       overwritten, yours is lost   stay
+      |  rudy update --reset       overwritten       overwritten, yours is lost   overwritten
+      |  rudy update --keep        stays             stays                        stay
+      |
+      |After an overwrite, compare with git diff. With on_conflict = "keep" in rudy.toml, a plain update
+      |leaves your file alone: see rudy diff and rudy resolve.
+      |""".stripMargin
+
+  /** The help for `--help` or `<command> --help`. mainargs itself only knows the first. */
+  private[rudy] def renderHelp(args: List[String]): Option[String] = {
+    val commands = ParserForMethods(this).mains.value
+    val asked = args match {
+      case "--help" :: _                              => commands
+      case command :: rest if rest.contains("--help") => commands.filter(_.name(Some(_)) == command)
+      case _                                          => Nil
+    }
+    val table = if (asked.exists(_.name(Some(_)) == "update")) s"\n$UpdateTable" else ""
+    Option.when(asked.nonEmpty)(
+      Renderer.formatMainMethods(asked, HelpWidth, false, Map.empty, Map.empty, true).stripTrailing + "\n" + table
+    )
+  }
+
+  def main(args: Array[String]): Unit = renderHelp(args.toList) match {
+    case Some(help) => print(help)
+    case None       => ParserForMethods(this).runOrExit(moveOptionsFirst(args.toList))
+  }
 }

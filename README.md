@@ -22,6 +22,7 @@ rudy diff <name|file>           # base→local and base→incoming
 rudy resolve <name|file>        # the files on disk now build on the incoming version
 rudy remove <name>              # delete the dependency and its files
 rudy eject <name>               # stop tracking, keep the files
+rudy <command> --help
 ```
 
 A repository follows its default branch, unless `--branch`, `--tag` or `--ref` (a full commit hash or `refs/…`) says otherwise.
