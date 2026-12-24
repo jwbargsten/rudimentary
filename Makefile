@@ -46,7 +46,7 @@ dist: lint test-integration ## build the optimised binary, dist/rudy
 archive: ## pack dist/rudy for the releases page (needs make dist)
 	@test -f dist/rudy || { echo "run make dist first" >&2; exit 1; }
 	@test "$$(dist/rudy --version)" = "$(PROGRAM_VERSION)" || { echo "dist/rudy is not version $(PROGRAM_VERSION): run make dist" >&2; exit 1; }
-	tar -czf dist/rudy-$(PROGRAM_VERSION)-$(PLATFORM).tar.gz -C dist rudy
+	tar -czf dist/rudy-$(PROGRAM_VERSION)-$(PLATFORM).tar.gz LICENSE -C dist rudy
 
 check-tag: ## check that TAG is the version of the sources, or a release candidate of it
 	@case "$(TAG)" in "v$(PROGRAM_VERSION)"|"v$(PROGRAM_VERSION)-rc"*) ;; *) echo "usage: make check-tag TAG=v$(PROGRAM_VERSION)" >&2; exit 1;; esac

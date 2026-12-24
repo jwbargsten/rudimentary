@@ -205,3 +205,7 @@ front of it for packaging.
 
 The binaries need the libgit2 of Homebrew in the version they were built with. When Homebrew gets a new minor version (1.9 to 1.10), rudy
 needs a new release.
+
+## License
+
+Apache License 2.0, see `LICENSE`.
