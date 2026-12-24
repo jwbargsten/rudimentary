@@ -1,4 +1,4 @@
-.PHONY: help dev lint fmt test test-integration build clean dist archive check-tag release install
+.PHONY: help dev lint fmt test test-integration build clean dist archive check-tag release publish install
 .DEFAULT_GOAL := help
 
 SCALA_CLI := scala-cli --power
@@ -51,9 +51,14 @@ archive: ## pack dist/rudy for the releases page (needs make dist)
 check-tag: ## check that TAG is the version of the sources, or a release candidate of it
 	@case "$(TAG)" in "v$(PROGRAM_VERSION)"|"v$(PROGRAM_VERSION)-rc"*) ;; *) echo "usage: make check-tag TAG=v$(PROGRAM_VERSION)" >&2; exit 1;; esac
 
-release: ## tag main, push the tag and start the release workflow: make VERSION=v0.1.0 release
+release: ## build for macOS, tag main and start the Linux build: make VERSION=v0.1.0 release
 	@test -n "$(VERSION)" || { echo "usage: make VERSION=v$(PROGRAM_VERSION) release" >&2; exit 1; }
 	./script/release "$(VERSION)"
+
+# Does not depend on dist: script/release built it from the tagged commit.
+publish: ## complete the draft release and make it public: make VERSION=v0.1.0 publish
+	@test -n "$(VERSION)" || { echo "usage: make VERSION=v$(PROGRAM_VERSION) publish" >&2; exit 1; }
+	./script/publish "$(VERSION)"
 
 # Does not depend on dist, so that sudo never builds.
 install: ## install dist/rudy to prefix/bin, by default ~/.local/bin (needs make dist)

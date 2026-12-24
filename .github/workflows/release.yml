@@ -1,5 +1,6 @@
 # Started by hand, on a version tag: gh workflow run release.yml --ref v0.1.0
-# On a branch, check-tag stops it. The build is make targets only, so a release can also be built locally.
+# On a branch, check-tag stops it. It builds for Linux and makes a draft. GitHub rarely has a macOS runner free, so script/release builds for
+# macOS on a Mac, and script/publish completes the draft.
 name: release
 
 on: workflow_dispatch
@@ -9,13 +10,8 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      matrix:
-        # Old images, because what they build also runs on newer systems. The clang of Ubuntu 22.04 is too old for Scala Native.
-        os: [macos-26, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "26.0"
+    # An old image, because what it builds also runs on newer systems. The clang of Ubuntu 22.04 is too old for Scala Native.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -23,16 +19,14 @@ jobs:
 
       - name: Use the JDK and Homebrew of the image
         run: |
-          echo "JAVA_HOME=${JAVA_HOME_21_arm64:-$JAVA_HOME_21_X64}" >> "$GITHUB_ENV"
-          if [ "$RUNNER_OS" = Linux ]; then echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"; fi
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
 
-      - run: brew update && brew install scala-cli libgit2 libidn2
+      - run: brew update && brew install scala-cli libgit2 libidn2 curl zlib-ng-compat
 
       # The libgit2 of Ubuntu is another version than the one users get from Homebrew.
       - name: Link with the libraries of Homebrew
-        if: runner.os == 'Linux'
         run: |
-          brew install curl zlib-ng-compat
           lib="$(brew --prefix)/lib"
           echo "NATIVE_FLAGS=--native-compile -I$(brew --prefix)/include --native-linking -L$lib --native-linking -Wl,-rpath,$lib" >> "$GITHUB_ENV"
 
@@ -40,11 +34,11 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.os }}
+          name: linux
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  publish:
+  draft:
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -57,7 +51,4 @@ jobs:
         with:
           merge-multiple: true
 
-      - run: |
-          sha256sum *.tar.gz | tee SHA256SUMS
-          case "$GITHUB_REF_NAME" in *-rc*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "$kind" *.tar.gz SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --draft *.tar.gz

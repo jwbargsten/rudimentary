@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Complete the draft that the release workflow made: add the macOS archive that script/release built, and the checksums, and make it public.
+# After a failure, run it again.
+set -euo pipefail
+
+die() {
+  echo "publish: $*" >&2
+  exit 1
+}
+
+[[ $# -eq 1 && $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || die "usage: script/publish v0.1.0 (or v0.1.0-rc1)"
+tag=$1
+
+cd "$(dirname "$0")/.."
+version=${tag#v}
+mac=dist/rudy-${version%-rc*}-darwin-arm64.tar.gz
+[[ -f $mac && -f dist/commit ]] || die "no macOS archive: run make VERSION=$tag release first"
+[[ $(<dist/commit) == $(git rev-parse --quiet --verify "$tag^{commit}") ]] || die "$mac was not built from $tag"
+
+gh auth status >/dev/null 2>&1 || die "gh is not logged in: run gh auth login"
+draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) || die "no draft of $tag yet: wait for the workflow, see gh run watch"
+[[ $draft == true ]] || die "$tag is already public"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+gh release download "$tag" --pattern '*-linux-*.tar.gz' --dir "$tmp"
+cp "$mac" "$tmp"
+(cd "$tmp" && shasum -a 256 -- *.tar.gz >SHA256SUMS)
+
+gh release upload "$tag" "$mac" "$tmp/SHA256SUMS" --clobber
+case $tag in *-rc*) kind=--prerelease ;; *) kind=--latest ;; esac
+gh release edit "$tag" --draft=false "$kind"
+cat "$tmp/SHA256SUMS"

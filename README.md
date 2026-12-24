@@ -205,10 +205,11 @@ front of it for packaging.
 ## Releasing
 
 1. Set `ProgramVersion` in `Cli.scala` and merge it to `main`.
-2. On an up-to-date `main`, run `make VERSION=v0.1.0 release`. It tags the commit, pushes the tag and starts the workflow `release.yml` on it.
-   `v0.1.0-rc1` makes a prerelease of the same version. It needs `gh`, logged in.
-3. The workflow runs `make dist archive` on macOS (Apple Silicon) and Linux (x86-64), and puts the archives and `SHA256SUMS` on the releases
-   page. If it fails for a reason outside the code, run the same command again.
+2. On an up-to-date `main`, on a Mac with Apple Silicon, run `make VERSION=v0.1.0 release`. It builds and tests the macOS archive, tags the
+   commit, pushes the tag and starts the workflow `release.yml`, which builds for Linux (x86-64) and makes a draft release. `v0.1.0-rc1` makes
+   a prerelease of the same version. It needs `gh`, logged in. If the workflow fails for a reason outside the code, run the same command again.
+3. When the workflow is done, run `make VERSION=v0.1.0 publish`. It adds the macOS archive and `SHA256SUMS`, makes the release public and
+   prints the checksums.
 4. Put the version and the checksums into `Formula/rudy.rb` of the tap `jwbargsten/homebrew-misc`.
 
 The binaries need the libgit2 of Homebrew in the version they were built with. When Homebrew gets a new minor version (1.9 to 1.10), rudy

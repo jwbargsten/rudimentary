@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tag the current commit of main, push the tag and start the release workflow on it.
-# When a build failed for a reason outside the code, run it again: an existing tag on the same commit is reused.
+# Build and test the macOS archive here, then tag the current commit of main, push the tag and start the workflow that builds for Linux.
+# script/publish completes the release. When a build failed for a reason outside the code, run it again: an existing tag on the same commit
+# is reused.
 set -euo pipefail
 
 die() {
@@ -12,6 +13,7 @@ die() {
 tag=$1
 
 cd "$(dirname "$0")/.."
+[[ $(uname -sm) == "Darwin arm64" ]] || die "run it on a Mac with Apple Silicon: the workflow builds only for Linux"
 make --no-print-directory check-tag TAG="$tag" || die "set ProgramVersion in Cli.scala first"
 gh auth status >/dev/null 2>&1 || die "gh is not logged in: run gh auth login"
 
@@ -20,15 +22,23 @@ gh auth status >/dev/null 2>&1 || die "gh is not logged in: run gh auth login"
 git fetch --quiet origin main
 [[ $(git rev-parse HEAD) == $(git rev-parse FETCH_HEAD) ]] || die "main differs from origin/main: pull or push first"
 
+! gh release view "$tag" >/dev/null 2>&1 || die "$tag already has a release or a draft: run make VERSION=$tag publish, or delete it first"
+
 remote_tag=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
 if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
   [[ $(git rev-parse "$tag^{commit}") == $(git rev-parse HEAD) ]] || die "tag $tag exists on another commit"
   [[ -z $remote_tag || $remote_tag == $(git rev-parse "refs/tags/$tag") ]] || die "tag $tag is different on origin"
 else
   [[ -z $remote_tag ]] || die "tag $tag exists on origin, but not here: run git fetch --tags"
-  git tag "$tag"
 fi
+
+# Before the tag, so that a failing test leaves nothing behind. 26.0 is the oldest macOS that the formula allows.
+rm -f dist/commit
+MACOSX_DEPLOYMENT_TARGET=26.0 make --no-print-directory dist archive
+git rev-parse HEAD >dist/commit
+
+git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || git tag "$tag"
 [[ -n $remote_tag ]] || git push origin "refs/tags/$tag"
 
 gh workflow run release.yml --ref "$tag"
-echo "started the release of $tag: follow it with gh run watch"
+echo "started the Linux build of $tag: follow it with gh run watch, then run make VERSION=$tag publish"
