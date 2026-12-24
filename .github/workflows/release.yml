@@ -11,8 +11,8 @@ jobs:
   build:
     strategy:
       matrix:
-        # The oldest images that Homebrew supports: what they build also runs on newer systems.
-        os: [macos-26, ubuntu-22.04]
+        # Old images, because what they build also runs on newer systems. The clang of Ubuntu 22.04 is too old for Scala Native.
+        os: [macos-26, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "26.0"
