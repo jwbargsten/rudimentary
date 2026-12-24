@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-rudy installs files from remote sources and tracks their origin. Behaviour: `README.md`. `alt/` is the old Rust attempt, for reference only.
+rudy installs files from remote sources and tracks their origin. Behaviour: `README.md`.
 
 ## Commands
 
