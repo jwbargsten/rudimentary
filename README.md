@@ -1,7 +1,13 @@
 # rudy
 
-Installs files and directories from git repositories, URLs and local paths into a project, and tracks where each one came from.
-Scala 3 on Scala Native. No checkout, no merging: rudy overwrites a file or leaves it alone.
+**shadcn for any file.** Copy files from any git repository, URL or local path into your project and make them your own. rudy remembers where
+each one came from, and brings in upstream changes without silently losing yours.
+
+It works for components, configs, CI workflows, agent skills or a few lines of a `.gitignore`, and the source needs no registry. rudy never
+merges: it overwrites a file or leaves it alone, and git shows you the difference.
+
+rudy is a fun project to try out [Scala Native](https://scala-native.org), but a serious one: it is tested, released and meant to be used. It is
+also young, so start with a personal project.
 
 ## Installation
 
@@ -189,6 +195,16 @@ that lead out of the project. This also holds for a `rudy.toml` or `rudy.lock` t
 What you install can still run later, when it is a script, a Makefile, a CI workflow or an agent skill. So read `git diff` after `rudy add` and
 `rudy update`, use only sources you trust, and prefer https: plain `http://` sources can be changed on the way.
 
+## When to use something else
+
+- **Whole directories that you never edit:** [vendir](https://carvel.dev/vendir/). It also fetches GitHub releases, container images and Helm
+  charts.
+- **A whole repository with its history:** `git subtree`.
+- **New projects from a template:** [copier](https://copier.readthedocs.io). It asks for names and settings, and can apply later changes of the
+  template.
+- **UI components with everything they need:** [shadcn](https://ui.shadcn.com). It also installs the packages a component depends on. rudy only
+  copies files.
+
 ## Agent skill
 
 `.claude/skills/rudy` teaches coding agents to work with rudy, above all to resolve conflicts. Track it in a project with rudy itself:
@@ -198,6 +214,8 @@ rudy add rudy-skill github:jwbargsten/rudimentary .claude/skills/rudy --dst .cla
 ```
 
 ## Building
+
+rudy is written in Scala 3.
 
 Needs scala-cli, clang, libcurl, zlib, libidn2 and libgit2 1.7 or newer (`brew install libidn2 libgit2`). `make help` lists the targets.
 
