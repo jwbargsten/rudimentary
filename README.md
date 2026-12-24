@@ -3,6 +3,16 @@
 Installs files and directories from git repositories, URLs and local paths into a project, and tracks where each one came from.
 Scala 3 on Scala Native. No checkout, no merging: rudy overwrites a file or leaves it alone.
 
+## Installation
+
+```sh
+brew install jwbargsten/misc/rudy
+```
+
+For macOS 26 or newer on Apple Silicon, and Linux on x86-64. On other systems, see [Building](#building).
+
+## Usage
+
 ```sh
 rudy add ui github:acme/ui registry/button.tsx --branch main --dst src/components/
 rudy add ui github:acme/ui registry/card.tsx --dst src/components/    # one more file for ui
@@ -184,7 +194,7 @@ What you install can still run later, when it is a script, a Makefile, a CI work
 `.claude/skills/rudy` teaches coding agents to work with rudy, above all to resolve conflicts. Track it in a project with rudy itself:
 
 ```sh
-rudy add rudy-skill git+ssh://git@github.com/jwbargsten/rudimentary.git .claude/skills/rudy --dst .claude/skills/rudy
+rudy add rudy-skill github:jwbargsten/rudimentary .claude/skills/rudy --dst .claude/skills/rudy
 ```
 
 ## Building
