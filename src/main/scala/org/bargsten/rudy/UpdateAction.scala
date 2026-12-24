@@ -2,7 +2,9 @@ package org.bargsten.rudy
 
 import error.DecodeError
 
-/** `Overwrite` gives up local changes only in a conflict, `Reset` always, and `Keep` never writes over a file. */
+/** `Safe` leaves conflicts to the setting `on_conflict`. `Overwrite` gives up local changes only in a conflict, `Reset` always, and `Keep`
+  * never writes over a file.
+  */
 enum UpdateMode {
   case Safe, Overwrite, Reset, Keep
 }

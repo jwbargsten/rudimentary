@@ -109,6 +109,7 @@ class FormatSuite extends munit.FunSuite {
     val text = s"on_conflict = \"overwrite\"\n\n$ui\n${hello}on_conflict = \"keep\"\n"
     val manifest = Manifest.parse(text).toTry.get
     assertEquals(manifest.chooseMode("ui", UpdateMode.Safe), UpdateMode.Overwrite)
+    assertEquals(Manifest.parse(ui).toTry.get.chooseMode("ui", UpdateMode.Safe), UpdateMode.Overwrite)
     assertEquals(manifest.chooseMode("hello", UpdateMode.Safe), UpdateMode.Safe)
     assertEquals(manifest.chooseMode("hello", UpdateMode.Overwrite), UpdateMode.Overwrite)
     assertEquals(manifest.chooseMode("ui", UpdateMode.Keep), UpdateMode.Keep)

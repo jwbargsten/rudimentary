@@ -126,7 +126,7 @@ A source file that changes outside the range counts as unchanged.
 | unchanged | unchanged | nothing |
 | unchanged | changed | overwrite |
 | changed | unchanged | keep local |
-| changed | changed | conflict: the file stays, the new version goes to `.rudy/incoming/` (`.rudy/blocks/<name>/incoming/` for a block) |
+| changed | changed | conflict: overwrite, if git has your version |
 | deleted | any | keep deleted, report it |
 
 When upstream makes a file executable, or no longer executable, `update` does the same here, also for a modified file. That is never a conflict,
@@ -136,22 +136,26 @@ A file that already equals the new upstream version is simply recorded.
 
 | Option | Effect |
 |---|---|
-| `--overwrite` | in a conflict, take the upstream version. Other local changes stay, deleted files stay deleted |
+| `--overwrite` | the default: in a conflict, take the upstream version. Other local changes stay, deleted files stay deleted |
 | `--reset` | set everything back to upstream: all local changes are lost, deleted files come back |
 | `--keep` | never write over an existing file. One that is not tracked yet stays as it is and is tracked as modified |
 
-With `--overwrite`, git takes over: compare with `git diff`, take your lines back with `git checkout -p`, and commit. There is nothing to
-`rudy resolve`. Before anything is written, rudy checks that your version of each conflicting file is committed, and stops if not.
-To make it the default, set `on_conflict` at the top of `rudy.toml`, in a `[[dependency]]`, or both. The setting of the dependency wins over
-the one at the top, and an option on the command line wins over both.
+After a conflict, git takes over: compare with `git diff`, take your lines back with `git checkout -p`, and commit. If your version of a
+conflicting file is not committed, the dependency is skipped and nothing of it is written.
+
+To keep your file instead, set `on_conflict` at the top of `rudy.toml`, in a `[[dependency]]`, or both. The setting of the dependency wins
+over the one at the top, and an option on the command line wins over both.
 
 ```toml
-on_conflict = "overwrite" # or "keep", the default: your file stays
+on_conflict = "keep" # or "overwrite", the default
 
 [[dependency]]
 name = "ui"
-on_conflict = "keep"
+on_conflict = "overwrite"
 ```
+
+With `keep`, the new version goes to `.rudy/incoming/` (`.rudy/blocks/<name>/incoming/` for a block). Edit your file, then run `rudy resolve`.
+This also works without git.
 
 A dependency that cannot be fetched is skipped and the others are updated, for example when the server is down, answers with a login page, or a branch is gone.
 
@@ -163,8 +167,7 @@ When a file or directory no longer exists upstream, `update` deletes its files h
 tracked. `--keep` deletes nothing, `--reset` deletes modified files as well. `rudy.toml` stays as it is: an entry with nothing left upstream is
 reported as gone until you remove it, and its files are installed again if they come back. An entry that was never installed is an error, and so is a URL that no longer exists.
 
-`update` exits with 1 when there were conflicts, overwritten or not, or skipped dependencies, `outdated` when there is anything to update. To resolve a conflict that was kept, edit the file, then run
-`rudy resolve`.
+`update` exits with 1 when there were conflicts, overwritten or not, or skipped dependencies, `outdated` when there is anything to update. See `on_conflict` for conflicts that were kept.
 
 ## Agent skill
 

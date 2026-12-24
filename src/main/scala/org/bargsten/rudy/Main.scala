@@ -40,7 +40,7 @@ object Main {
 
   @main(doc = "Fetch the latest versions. Exits with 1 when there were conflicts or a dependency was skipped")
   def update(
-      @arg(doc = "in a conflict, take the upstream version. Your version must be committed to git") overwrite: Flag,
+      @arg(doc = "in a conflict, take the upstream version, if git has yours. The default, unless on_conflict is \"keep\"") overwrite: Flag,
       @arg(doc = "set all files back to upstream: give up all local changes and restore deleted files") reset: Flag,
       @arg(doc = "never overwrite a file") keep: Flag,
       @arg(doc = "limit the update to these dependencies") names: Leftover[String]

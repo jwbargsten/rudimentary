@@ -102,7 +102,6 @@ final class Project(root: os.Path, upstream: Upstream) {
   def update(names: List[String], mode: UpdateMode): List[Report] = withLock {
     val plan = planUpdate(names, mode)
     val manifest = readManifest()
-    verifyCommitted(plan.steps, manifest, mode)
     // First, because a renamed file may differ only in case, or take the place of a directory.
     plan.orphaned.foreach(cache.clear)
     val gone = plan.gone.map(f => dropGone(f, plan.deleted.contains(f), mode))
@@ -160,7 +159,8 @@ final class Project(root: os.Path, upstream: Upstream) {
   }
 
   private def planUpdate(names: List[String], mode: UpdateMode): UpdatePlan = {
-    val dependencies = loadManifest()
+    val manifest = readManifest()
+    val dependencies = manifest.dependencies
     val lockfile = loadLockfile()
     val locked = lockfile.files
     names
@@ -188,7 +188,9 @@ final class Project(root: os.Path, upstream: Upstream) {
       val plan = assemblePlan(planned, dependencies, lockfile, isSelected, mode)
       val waiver = Option.when(mode != UpdateMode.Reset)("--keep keeps it, --reset overwrites it")
       val written = plan.steps.filter(s => s.isNew || mode == UpdateMode.Reset)
-      val obstacles = written.flatMap(s => findObstacle(s, plan.deleted, waiver).map(s.latest.name -> _)).groupMap(_._1)(_._2)
+      val found = written.flatMap(s => findObstacle(s, plan.deleted, waiver).map(s.latest.name -> _)) ++
+        plan.steps.flatMap(s => findUncommitted(s, manifest.chooseMode(s.latest.name, mode)).map(s.latest.name -> _))
+      val obstacles = found.groupMap(_._1)(_._2)
       if (obstacles.isEmpty) plan
       else
         skipBlocked(planned.map { (d, result) => (d, obstacles.get(d.name).fold(result)(o => Left(ForbiddenError(o.mkString(", "))))) })
@@ -462,16 +464,12 @@ final class Project(root: os.Path, upstream: Upstream) {
     }
 
   /** Git is the only place where the overwritten version survives, so it must be there. */
-  private def verifyCommitted(steps: List[Step], manifest: Manifest, mode: UpdateMode): Unit = {
-    val overwritten = for {
-      step <- steps
-      if !step.isNew && decide(step, manifest.chooseMode(step.latest.name, mode)) == UpdateAction.OverwriteConflict
-    } yield step.latest.path
-    val unsaved = overwritten.distinct.filterNot(p => Git.isCommitted(root / p))
-    if (unsaved.nonEmpty)
-      throw ForbiddenError(
-        s"would overwrite changes that are not committed to git: ${unsaved.mkString(", ")} (commit them first, or use --keep)"
-      )
+  private def findUncommitted(step: Step, mode: UpdateMode): Option[String] = {
+    val path = step.latest.path
+    val isOverwritten = !step.isNew && decide(step, mode) == UpdateAction.OverwriteConflict
+    Option.when(isOverwritten && !Git.isCommitted(root / path)) {
+      s"'$path' changed here and upstream, and your version is not committed to git (commit it, use --keep, or set on_conflict = \"keep\")"
+    }
   }
 
   /** What keeps a file from being written, before anything is. `deleted` are the files that make room first. A `waiver` is the option that

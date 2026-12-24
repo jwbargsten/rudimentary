@@ -26,6 +26,7 @@ class ProjectSuite extends munit.FunSuite {
         force = false
       )
     def update(names: String*): Map[String, String] = toOutcomes(project.update(names.toList, UpdateMode.Safe))
+    def keepOnConflict(): Unit = write("rudy.toml", "on_conflict = \"keep\"\n")
     def outdated(): Map[String, String] = toOutcomes(project.findOutdated(Nil))
     def states(): Map[String, FileState] = project.readStatus().files.map(f => f.file.path.toString -> f.state).toMap
   }
@@ -64,6 +65,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("update through a conflict to its resolution") {
     val s = Setup()
+    s.keepOnConflict()
     s.remote.push("acme/ui", Main, "sha1", "d/clean" -> "1", "d/mine" -> "1", "d/both" -> "1", "d/deleted" -> "1", "d/gone" -> "1")
     s.add("d", repo, main, "d" -> "d")
     s.write("d/mine", "local")
@@ -179,6 +181,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("an update without changes leaves the lockfile as it is") {
     val s = Setup()
+    s.keepOnConflict()
     s.remote.serveUrl("https://example.com/a", "1")
     s.remote.serveUrl("https://example.com/b", "1")
     s.add("a", Source.Url("https://example.com/a"), Version.Default, "" -> "a")
@@ -224,6 +227,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("blocks share a file with the user and other dependencies") {
     val s = Setup()
+    s.keepOnConflict()
     val url = Source.Url("https://example.com/ignores")
     val gitignore = os.SubPath(".gitignore")
     def block(range: String): Snippet = Snippet.of(Some(LineRange.parseOption(range).toTry.get), None, true, None, gitignore).toTry.get
@@ -285,6 +289,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("a changed range is a new version of the same file") {
     val s = Setup()
+    s.keepOnConflict()
     s.remote.push("acme/ui", Main, "sha1", "a" -> "1\n2\n3\n")
     s.add("a", repo, main, "a" -> "a")
     def setRange(from: String, to: String): Unit = s.write("rudy.toml", s.read("rudy.toml").replace(from, to))
@@ -304,7 +309,7 @@ class ProjectSuite extends munit.FunSuite {
     assertEquals(s.read("a"), "1\n2\n3\n")
   }
 
-  test("overwrite settles conflicts, if git has the local version") {
+  test("upstream wins a conflict, if git has the local version") {
     val s = Setup()
     def git(args: String*): Unit =
       os.proc("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", args)
@@ -314,30 +319,38 @@ class ProjectSuite extends munit.FunSuite {
       git("commit", "-q", "-m", "x")
     }
     def push(sha: String, both: String): Unit =
-      s.remote.push("acme/ui", Main, sha, "d/both" -> both, "d/clean" -> both, "d/mine" -> "1", "d/deleted" -> both)
+      s.remote.push("acme/ui", Main, sha, "d/both" -> both, "d/clean" -> both, "d/mine" -> "1", "d/deleted" -> both, "o" -> both)
     push("sha1", "1")
+    s.add("o", repo, main, "o" -> "o")
     s.add("d", repo, main, "d" -> "d")
     s.write("d/both", "local")
     s.write("d/mine", "local")
     os.remove(s.root / "d" / "deleted")
     push("sha2", "2")
-    def overwrite(): Map[String, String] = toOutcomes(s.project.update(Nil, UpdateMode.Overwrite))
+    def verifySkipped(): Unit = {
+      val outcomes = s.update()
+      assert(outcomes("d").startsWith("skipped, 'd/both' changed here and upstream"), outcomes)
+      assertEquals(outcomes.keySet, Set("d", "o"))
+    }
 
     // No repository, not tracked, only staged, changed after the commit.
-    intercept[ForbiddenError](overwrite())
+    verifySkipped()
+    assertEquals(s.read("o"), "2")
     git("init", "-q")
-    intercept[ForbiddenError](overwrite())
+    verifySkipped()
     git("add", "d")
-    intercept[ForbiddenError](overwrite())
+    verifySkipped()
     commit()
     s.write("d/both", "local 2")
-    intercept[ForbiddenError](overwrite())
+    verifySkipped()
     assertEquals((s.read("d/both"), s.read("d/clean")), ("local 2", "1"))
 
     commit()
+    val toml = s.read("rudy.toml")
+    s.write("rudy.toml", "on_conflict = \"keep\"\n" + toml)
     assertEquals(s.update()("d/both"), "conflict")
-    s.write("rudy.toml", "on_conflict = \"overwrite\"\n" + s.read("rudy.toml"))
-    val outcomes = Map("d/both" -> Project.Overwritten, "d/clean" -> "clean", "d/mine" -> "modified, no upstream change")
+    s.write("rudy.toml", toml)
+    val outcomes = Map("d/both" -> Project.Overwritten, "d/clean" -> "clean", "d/mine" -> "modified, no upstream change", "o" -> "clean")
     assertEquals(s.update(), outcomes + ("d/deleted" -> "deleted, not restored"))
     assertEquals((s.read("d/both"), s.read("d/mine"), s.states()("d/both")), ("2", "local", FileState.Clean))
 
@@ -429,6 +442,7 @@ class ProjectSuite extends munit.FunSuite {
   test("files that vanish upstream are deleted, unless they were modified") {
     def setup(): Setup = {
       val s = Setup()
+      s.keepOnConflict()
       s.remote.push("acme/ui", Main, "sha1", "a" -> "1", "mine" -> "1", "stays" -> "1", "dir/x" -> "1", "dir/Mine" -> "1", "one" -> "1")
       s.add("ui", repo, main, "a" -> "a", "mine" -> "mine", "stays" -> "stays", "dir" -> "dir")
       s.add("one", repo, main, "one" -> "one")
@@ -505,6 +519,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("a conflict can be resolved without the cache and the old version") {
     val s = Setup()
+    s.keepOnConflict()
     for (n <- List("a", "b")) {
       s.remote.serveUrl(s"https://example.com/$n", "1")
       s.add(n, Source.Url(s"https://example.com/$n"), Version.Default, "" -> n)
@@ -593,6 +608,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("a modified file that vanished and comes back holds up only its dependency") {
     val s = Setup()
+    s.keepOnConflict()
     s.remote.push("acme/ui", Main, "sha1", "d/a" -> "1", "d/m" -> "1", "o" -> "1")
     s.add("d", repo, main, "d" -> "d")
     s.add("o", repo, main, "o" -> "o")
@@ -649,6 +665,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("a conflict with damaged markers stays until they are repaired") {
     val s = Setup()
+    s.keepOnConflict()
     s.remote.push("acme/ui", Main, "sha1", "a" -> "1\n")
     val snippet = Snippet.of(None, None, true, Some("#"), os.SubPath("x")).toTry.get
     s.project.add("u", repo, main, List(Mapping(os.SubPath("a"), os.SubPath("x"), snippet)), force = false)
@@ -759,6 +776,7 @@ class ProjectSuite extends munit.FunSuite {
 
   test("a changed executable bit is applied, unless the user changed it") {
     val s = Setup()
+    s.keepOnConflict()
     val names = List("both", "clean", "conflict", "edited", "own")
     def push(sha: String, conflict: String, executable: Boolean): Unit = {
       s.remote.isExecutable = _ => executable

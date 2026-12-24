@@ -169,6 +169,8 @@ class IntegrationSuite extends munit.FunSuite {
     push("1")
     val project = w.createRepo("project")
     project.rudy("add", "ui", s"git+file://${upstream.path}", "both", "clean", "mine", "--branch", "main")
+    val toml = project.read("rudy.toml")
+    project.write("rudy.toml", toml.replace("name = \"ui\"\n", "name = \"ui\"\non_conflict = \"keep\"\n"))
     project.write("both", "local\n")
     project.write("mine", "local\n")
 
@@ -184,12 +186,12 @@ class IntegrationSuite extends munit.FunSuite {
     assertEquals(project.states()("ui:both"), "modified")
 
     push("3")
-    project.rudyFails("update", "--overwrite")("not committed to git: both")
+    project.rudyFails("update", "--overwrite")("ui: skipped, 'both' changed here and upstream")
     assertEquals(project.read("clean"), "2\n")
     project.rudy("update", "--keep")
     assertEquals((project.read("both"), project.read("clean")), ("merged\n", "2\n"))
     project.commit()
-    project.write("rudy.toml", project.read("rudy.toml").replace("name = \"ui\"\n", "name = \"ui\"\non_conflict = \"overwrite\"\n"))
+    project.write("rudy.toml", toml)
     project.rudyFails("update")("both: overwritten")
     assertEquals((project.read("both"), project.read("clean"), project.read("mine")), ("3\n", "3\n", "local\n"))
     assert(project.git("diff", "both").contains("-merged"))

@@ -5,10 +5,10 @@ import TomlTable.quote
 
 final case class Manifest(onConflict: Option[OnConflict], dependencies: List[Dependency]) {
 
-  /** An option on the command line wins, then the setting of the dependency, then the one for all. */
+  /** An option on the command line wins, then the setting of the dependency, then the one for all. The default is to overwrite. */
   def chooseMode(name: String, option: UpdateMode): UpdateMode = {
     val setting = dependencies.find(_.name == name).flatMap(_.onConflict).orElse(onConflict)
-    if (option == UpdateMode.Safe && setting.contains(OnConflict.Overwrite)) UpdateMode.Overwrite else option
+    if (option == UpdateMode.Safe && !setting.contains(OnConflict.Keep)) UpdateMode.Overwrite else option
   }
 }
 
