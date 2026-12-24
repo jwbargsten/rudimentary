@@ -17,6 +17,7 @@ class MainSuite extends munit.FunSuite {
       Right(add.copy(paths = paths, dst = None, version = Version.Default, indent = None, block = false))
     )
     assertEquals(Cli.parse(List("update", "ui", "--keep")), Right(CliCommand.Update(List("ui"), UpdateMode.Keep)))
+    assertEquals(Cli.parse(List("--version")), Right(CliCommand.PrintVersion))
     assertEquals(Cli.parse(List("update")), Right(CliCommand.Update(Nil, UpdateMode.Safe)))
   }
 

@@ -37,6 +37,7 @@ object Main {
     case CliCommand.Resolve(target)     => printReports(project.resolve(target))
     case CliCommand.Remove(name, force) => printReports(project.remove(name, force))
     case CliCommand.Eject(name)         => printReports(project.eject(name))
+    case CliCommand.PrintVersion        => println(Cli.ProgramVersion)
   }
 
   private def exitWithError(message: String): Unit = {

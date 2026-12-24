@@ -1,7 +1,11 @@
-.PHONY: help dev lint fmt test test-integration build clean dist install
+.PHONY: help dev lint fmt test test-integration build clean dist archive check-tag install
 .DEFAULT_GOAL := help
 
 SCALA_CLI := scala-cli --power
+# Where to find libraries outside the default places, for example: --native-compile -I/x/include --native-linking -L/x/lib
+NATIVE_FLAGS ?=
+VERSION := $(shell awk -F'"' '/val ProgramVersion/ {print $$2}' src/main/scala/org/bargsten/rudy/Cli.scala)
+PLATFORM := $(shell uname -sm | tr 'A-Z ' 'a-z-')
 # Names as in autoconf: sudo make install prefix=/usr/local
 prefix = $(HOME)/.local
 exec_prefix = $(prefix)
@@ -12,7 +16,7 @@ help: ## this help
 
 dev: ## build an unoptimised binary, target/rudy
 	mkdir -p target
-	$(SCALA_CLI) package . -o target/rudy -f < /dev/null
+	$(SCALA_CLI) package . $(NATIVE_FLAGS) -o target/rudy -f < /dev/null
 
 lint: ## check formatting
 	$(SCALA_CLI) fmt --check . < /dev/null
@@ -21,14 +25,14 @@ fmt: ## format the sources
 	$(SCALA_CLI) fmt . < /dev/null
 
 test: ## run the unit tests on Scala Native
-	$(SCALA_CLI) test . < /dev/null
+	$(SCALA_CLI) test . $(NATIVE_FLAGS) < /dev/null
 
 # IntegrationSuite is skipped without RUDY_BINARY. scala-cli cannot select suites on Native, so the unit tests run too.
 test-integration: dev ## run all tests, also those of the binary against local git repositories
-	RUDY_BINARY=$(abspath target/rudy) $(SCALA_CLI) test . < /dev/null
+	RUDY_BINARY=$(abspath target/rudy) $(SCALA_CLI) test . $(NATIVE_FLAGS) < /dev/null
 
 build: ## compile
-	$(SCALA_CLI) compile . < /dev/null
+	$(SCALA_CLI) compile . $(NATIVE_FLAGS) < /dev/null
 
 clean: ## delete build output
 	$(SCALA_CLI) clean . < /dev/null
@@ -36,7 +40,16 @@ clean: ## delete build output
 
 dist: lint test-integration ## build the optimised binary, dist/rudy
 	mkdir -p dist
-	$(SCALA_CLI) package . --native-mode release-fast -o dist/rudy -f < /dev/null
+	$(SCALA_CLI) package . $(NATIVE_FLAGS) --native-mode release-fast -o dist/rudy -f < /dev/null
+
+# Does not depend on dist, so that a failed upload can be retried.
+archive: ## pack dist/rudy for the releases page (needs make dist)
+	@test -f dist/rudy || { echo "run make dist first" >&2; exit 1; }
+	@test "$$(dist/rudy --version)" = "$(VERSION)" || { echo "dist/rudy is not version $(VERSION): run make dist" >&2; exit 1; }
+	tar -czf dist/rudy-$(VERSION)-$(PLATFORM).tar.gz -C dist rudy
+
+check-tag: ## check that TAG is the version of the sources, or a release candidate of it
+	@case "$(TAG)" in "v$(VERSION)"|"v$(VERSION)-rc"*) ;; *) echo "usage: make check-tag TAG=v$(VERSION)" >&2; exit 1;; esac
 
 # Does not depend on dist, so that sudo never builds.
 install: ## install dist/rudy to prefix/bin, by default ~/.local/bin (needs make dist)

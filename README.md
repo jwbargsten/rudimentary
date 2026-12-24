@@ -193,3 +193,15 @@ front of it for packaging.
 
 `make test-integration` also runs the real binary against git repositories it creates in a temporary directory. It needs git, but no network.
 `rudy diff` calls the system's `diff`.
+
+## Releasing
+
+1. Set `ProgramVersion` in `Cli.scala` and merge it to `main`.
+2. Push a tag: `git tag v0.1.0 && git push origin v0.1.0`. A tag like `v0.1.0-rc1` makes a prerelease of the same version.
+3. Start the workflow on that tag: `gh workflow run release.yml --ref v0.1.0`, or on GitHub under Actions, release, "Run workflow", with the
+   tag instead of a branch. It runs `make dist archive` on macOS (Apple Silicon) and Linux (x86-64), and puts the archives and `SHA256SUMS`
+   on the releases page.
+4. Put the version and the checksums into `Formula/rudy.rb` of the tap `jwbargsten/homebrew-misc`.
+
+The binaries need the libgit2 of Homebrew in the version they were built with. When Homebrew gets a new minor version (1.9 to 1.10), rudy
+needs a new release.

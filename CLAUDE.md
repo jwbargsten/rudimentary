@@ -8,6 +8,8 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
 
 ## Decisions
 
+- GitHub Actions only builds releases (`release.yml`), started by hand on a version tag, never by a push. It calls make targets. No other
+  workflows.
 - `github:` and `gitlab:` fetch tarballs over HTTP. `git+<url>` reads any repository through libgit2: a bare repository in a
   temporary directory, files read from its objects. Never a `.git` or checkout in the project, never the git program (tests use it).
 - Never merge. Overwrite, or leave the file alone and give the user base, local and incoming.

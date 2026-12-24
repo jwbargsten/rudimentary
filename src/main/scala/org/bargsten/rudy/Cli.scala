@@ -26,10 +26,15 @@ enum CliCommand {
   case Resolve(target: String)
   case Remove(name: String, force: Boolean)
   case Eject(name: String)
+  case PrintVersion
 }
 
 /** The command line: what can be typed and its help. Nothing here runs a command. */
 object Cli {
+
+  /** The Makefile reads it, and a release needs a tag with the same version. */
+  val ProgramVersion = "0.1.0"
+
   private given Argument[Source] = toArgument("source")(Source.parse)
   private given Argument[LineRange] = toArgument("range")(LineRange.parseOption)
   private given Argument[Long | String] =
@@ -135,8 +140,10 @@ object Cli {
 
   private val eject = Opts.subcommand("eject", "Stop tracking a dependency and keep its files.")(name.map(CliCommand.Eject.apply))
 
+  private val printVersion = Opts.flag("version", "Print the version of rudy.").as(CliCommand.PrintVersion)
+
   private val rudy = Command("rudy", "Install files from remote sources and track where they came from.")(
-    List(add, install, update, outdated, status, diff, resolve, remove, eject).reduceLeft(_ orElse _)
+    List(add, install, update, outdated, status, diff, resolve, remove, eject, printVersion).reduceLeft(_ orElse _)
   )
 
   /** Left without errors is a request for help. decline knows `--help` only as the first argument of a command. */
