@@ -52,5 +52,19 @@ match.
 
 ## When Homebrew updates libgit2
 
-The binaries need the libgit2 of Homebrew in the minor version they were built with. When it goes from 1.9 to 1.10, rudy stops starting for
-everyone who upgrades, until there is a new release: raise `ProgramVersion`, run `brew upgrade libgit2` on the Mac, and release.
+The binaries load the libgit2 of Homebrew and need the minor version they were built with. 1.9.7 to 1.9.8 is harmless. After 1.9 to 2.0, rudy
+no longer starts for everyone who upgrades. To see what Homebrew has:
+
+```sh
+brew update && brew info libgit2 | head -1
+```
+
+1. Repair the formula first, without a new release of rudy. Homebrew often keeps the old version as a formula of its own, such as
+   `libgit2@1.8`. If there is a `libgit2@1.9`, let `Formula/rudy.rb` depend on it, and let its `install` point the binary to the folder of that
+   formula. Add `revision 1`, so that `brew upgrade` installs it again. This has not been tried yet: test it on macOS and on Linux.
+2. Then move to the new version: run `brew upgrade libgit2` and `make test-integration` on the Mac, adapt `Git.scala` and
+   `src/main/native/rudy_git.c`, and make a normal release. The formula depends on `libgit2` again, without `revision`.
+
+Without a formula for the old version, only step 2 helps, and it is urgent.
+
+libgit2 2.0.0 was released on 2026-12-19. On 2026-12-24, Homebrew still had 1.9.8.
