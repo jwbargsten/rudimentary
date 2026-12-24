@@ -57,6 +57,7 @@ object Tar {
     var pos = 0
     while (pos < content.length) {
       val length = String(content.drop(pos).takeWhile(_ != ' '), UTF_8).toInt
+      if (length <= 0) throw UpstreamError("the archive is damaged")
       val record = String(content.slice(pos, pos + length - 1), UTF_8).dropWhile(_ != ' ').drop(1)
       if (record.startsWith("path=")) path = Some(record.stripPrefix("path="))
       pos += length

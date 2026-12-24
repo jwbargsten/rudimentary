@@ -293,7 +293,7 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private def writeForm(file: LockedFile): Unit =
     if (file.isBlock) readLocal(file).foreach(writeBlock(file, _))
-    else (root / file.path).toIO.setExecutable(file.base.executable, false)
+    else resolvePath(file.path).toIO.setExecutable(file.base.executable, false)
 
   def readStatus(): ProjectStatus = {
     val lockfile = loadLockfile()
@@ -422,6 +422,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   /** `known` tells entries that lost their files from typos. */
   private def planSteps(dependency: Dependency, snapshot: Snapshot, lockfile: Lockfile, known: Lockfile, now: Instant): List[Step] =
     selectFiles(dependency, snapshot, known).map { (dest, whole, mapping) =>
+      resolvePath(dest)
       val remote = mapping.snippet.extract(whole)
       if (mapping.snippet.isBlock) Block.verifyContent(Snippet.decode(remote.content, whole.path), dest)
       val origin = Origin(dependency.source, dependency.version, snapshot.commit, now)
@@ -533,7 +534,7 @@ final class Project(root: os.Path, upstream: Upstream) {
   private def readClock(): Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS)
 
   private def writeUpstream(file: LockedFile, remote: RemoteFile): LockedFile = {
-    if (file.isBlock) writeBlock(file, remote.content) else writeFile(root / file.path, remote)
+    if (file.isBlock) writeBlock(file, remote.content) else writeFile(resolvePath(file.path), remote)
     adoptBase(file, remote)
   }
 
@@ -547,7 +548,7 @@ final class Project(root: os.Path, upstream: Upstream) {
     editLocal(file)(Block.write(_, file.name, file.path, Snippet.decode(content, file.path.toString), file.base.snippet))
 
   private def editLocal(file: LockedFile)(edit: String => String): Unit = {
-    val path = root / file.path
+    val path = resolvePath(file.path)
     val text = if (os.isFile(path)) Snippet.decode(os.read.bytes(path), file.path.toString) else ""
     val edited = edit(text)
     if (edited != text) writeFile(path, RemoteFile(path.last, edited.getBytes("UTF-8"), executable = false))
@@ -555,19 +556,35 @@ final class Project(root: os.Path, upstream: Upstream) {
 
   private def restoreLocal(file: LockedFile, base: os.Path): Unit =
     if (file.isBlock) writeBlock(file, os.read.bytes(base))
-    else writeFile(root / file.path, RemoteFile(base.last, os.read.bytes(base), base.toIO.canExecute))
+    else writeFile(resolvePath(file.path), RemoteFile(base.last, os.read.bytes(base), base.toIO.canExecute))
 
   /** A file with nothing left but the block goes with it. */
   private def deleteLocal(file: LockedFile): Unit =
-    if (!file.isBlock) { if (os.isFile(root / file.path)) os.remove(root / file.path) }
-    else if (readLocal(file).nonEmpty) {
+    if (!file.isBlock) {
+      val path = resolvePath(file.path)
+      if (os.isFile(path)) os.remove(path)
+    } else if (readLocal(file).nonEmpty) {
       editLocal(file)(Block.remove(_, file.name, file.path))
       if (os.read(root / file.path).isBlank) os.remove(root / file.path)
     }
 
+  /** The place of a file. A project may come from someone else, so its symlinks must not lead rudy out of it or to a reserved place. */
+  private def resolvePath(path: os.SubPath): os.Path = {
+    val prefixes = (1 to path.segments.size).map(n => path.segments.take(n))
+    if (prefixes.exists(p => os.isLink(root / p))) {
+      def fail(): Nothing = throw ForbiddenError(s"'$path' cannot be used: a symlink there leads out of the project or to a reserved place")
+      if (prefixes.exists(p => os.isLink(root / p) && !os.exists(root / p))) fail()
+      val existing = prefixes.takeWhile(p => os.exists(root / p)).last
+      val target = os.Path((root / existing).toNIO.toRealPath()) / path.segments.drop(existing.size)
+      val realRoot = os.Path(root.toNIO.toRealPath())
+      if (!target.startsWith(realRoot) || ProjectPath.parseDestination(target.relativeTo(realRoot).toString).isLeft) fail()
+    }
+    root / path
+  }
+
   /** The present content of a file or block. None when it was deleted. */
   private def readLocal(file: LockedFile): Option[Array[Byte]] = {
-    val path = root / file.path
+    val path = resolvePath(file.path)
     if (!os.isFile(path)) None
     else {
       val content = os.read.bytes(path)
@@ -584,6 +601,9 @@ final class Project(root: os.Path, upstream: Upstream) {
   }
 
   private def withLock[A](run: => A): A = {
+    // rudy makes no symlinks there, and through one it would write or delete somewhere else.
+    if (os.isLink(cacheDir) || (os.isDir(cacheDir) && os.walk.stream(cacheDir).exists(os.isLink(_))))
+      throw ForbiddenError(s"$CacheDir contains a symlink: delete $CacheDir")
     os.write.over(cacheDir / ".gitignore", "*\n", createFolders = true)
     ProjectLock.withLock(cacheDir / "lock")(run)
   }

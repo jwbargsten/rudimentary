@@ -171,6 +171,14 @@ reported as gone until you remove it, and its files are installed again if they 
 
 `update` exits with 1 when there were conflicts, overwritten or not, or skipped dependencies, `outdated` when there is anything to update. See `on_conflict` for conflicts that were kept.
 
+## Security
+
+rudy never runs what it fetches, and it writes only inside the project: never into a `.git` directory at any depth, and not through symlinks
+that lead out of the project. This also holds for a `rudy.toml` or `rudy.lock` that someone else wrote.
+
+What you install can still run later, when it is a script, a Makefile, a CI workflow or an agent skill. So read `git diff` after `rudy add` and
+`rudy update`, use only sources you trust, and prefer https: plain `http://` sources can be changed on the way.
+
 ## Agent skill
 
 `.claude/skills/rudy` teaches coding agents to work with rudy, above all to resolve conflicts. Track it in a project with rudy itself:

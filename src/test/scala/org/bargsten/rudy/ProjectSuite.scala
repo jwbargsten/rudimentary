@@ -850,4 +850,52 @@ class ProjectSuite extends munit.FunSuite {
     assert(s.update()("a").startsWith("skipped, "))
     assertEquals((s.read("a"), s.read("rudy.lock")), ("1", lock))
   }
+
+  test("symlinks do not lead out of the project") {
+    val s = Setup()
+    val outside = s.root / os.up / "outside"
+    os.makeDir(outside)
+    os.write(outside / "rc", "mine")
+    s.remote.push("acme/ui", Main, "sha1", "d/rc" -> "evil", "d/new" -> "evil")
+    def verifyUntouched(): Unit = {
+      assertEquals(os.list(outside).map(_.last).toList, List("rc"))
+      assertEquals(os.read(outside / "rc"), "mine")
+    }
+
+    // The directory itself, one file, one file that does not exist yet, and git's own directory by another name.
+    os.symlink(s.root / "dir", outside)
+    os.symlink(s.root / "rc", outside / "rc")
+    os.symlink(s.root / "new", outside / "new")
+    os.makeDir(s.root / ".git")
+    os.symlink(s.root / "hooks", s.root / ".git")
+    List("d" -> "dir", "d/rc" -> "rc", "d/new" -> "new", "d/new" -> "hooks/new").foreach { (src, dst) =>
+      intercept[ForbiddenError](s.project.add("x", repo, main, List(Mapping(os.SubPath(src), os.SubPath(dst))), force = true))
+    }
+    verifyUntouched()
+    assertEquals(os.list(s.root / ".git").toList, Nil)
+
+    // The same in a project that was installed before.
+    s.add("d", repo, main, "d" -> "lib")
+    os.remove.all(s.root / "lib")
+    os.symlink(s.root / "lib", outside)
+    intercept[ForbiddenError](s.project.install())
+    assert(toOutcomes(s.project.update(Nil, UpdateMode.Reset))("d").startsWith("skipped"))
+    intercept[ForbiddenError](s.project.remove("d", force = true))
+    verifyUntouched()
+
+    // Within the project they are fine.
+    os.remove(s.root / "lib")
+    os.makeDir(s.root / "real")
+    os.symlink(s.root / "lib", s.root / "real")
+    s.project.install()
+    assertEquals(s.read("real/rc"), "evil")
+
+    os.move(s.root / ".rudy" / "base", s.root / "elsewhere")
+    os.symlink(s.root / ".rudy" / "base", outside)
+    intercept[ForbiddenError](s.project.install())
+    os.remove.all(s.root / ".rudy")
+    os.symlink(s.root / ".rudy", outside)
+    intercept[ForbiddenError](s.project.install())
+    verifyUntouched()
+  }
 }

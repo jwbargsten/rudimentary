@@ -42,6 +42,7 @@ object Lockfile {
 
   private def parseTable(table: TomlTable): Either[DecodeError, Part] = for {
     name <- table.requireString("name")
+    _ <- Dependency.verifyName(name)
     locked <- table.requireString("source")
     fetchedAt <- table.requireInstant("fetched_at")
     origin <- parseOrigin(locked, fetchedAt)

@@ -41,9 +41,12 @@ object Main {
   }
 
   private def exitWithError(message: String): Unit = {
-    System.err.println(s"rudy: $message")
+    System.err.println(s"rudy: ${removeControls(message)}")
     sys.exit(1)
   }
+
+  /** Messages may quote names and answers from outside, which must not control the terminal. */
+  private def removeControls(text: String): String = text.filter(c => c == '\n' || !c.isControl)
 
   private def openProject(): Project = {
     def readToken(name: String): Option[String] = sys.env.get(name).filter(_.nonEmpty)
@@ -80,8 +83,8 @@ object Main {
   private def printReports(reports: List[Report]): Unit =
     reports.groupBy(_.name).toList.sortBy(_._1).foreach { (name, group) =>
       val (whole, files) = group.partition(_.path.isEmpty)
-      println((name :: whole.map(_.outcome)).mkString(": "))
-      files.sortBy(_.path.mkString).foreach(r => println(s"  ${r.path.mkString}: ${r.outcome}"))
+      println(removeControls((name :: whole.map(_.outcome)).mkString(": ")))
+      files.sortBy(_.path.mkString).foreach(r => println(removeControls(s"  ${r.path.mkString}: ${r.outcome}")))
     }
 
   private def printStatus(status: ProjectStatus, json: Boolean): Unit =

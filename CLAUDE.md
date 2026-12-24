@@ -25,6 +25,8 @@ rudy installs files from remote sources and tracks their origin. Behaviour: `REA
   replaced as a whole, never field by field. `Dependency.isLockedIn` is the one rule for "the lockfile matches rudy.toml".
 - rudy.lock has a format `version`. An incompatible change raises it.
 - `install` uses `resolved`, never `requested`.
+- rudy.toml and rudy.lock may come from an attacker, as may upstream content. Nothing fetched is run. Paths of installed files go through
+  `ProjectPath.parseDestination` and, before any read or write, `Project.resolvePath`.
 - rudy.toml is the user's file: edit it textually and keep comments. Every edit is parsed again and must read as intended.
 
 ## Layout (`org.bargsten.rudy`)

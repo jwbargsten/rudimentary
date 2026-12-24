@@ -147,18 +147,25 @@ final case class Dependency(name: String, source: Source, version: Version, file
 }
 
 object Dependency {
-  def of(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Dependency] = source match {
-    case _ if !name.matches("[A-Za-z0-9_-]+")           => Left(DecodeError(s"invalid name '$name': use letters, digits, - and _"))
-    case _ if files.isEmpty                             => Left(DecodeError(s"$name: no files"))
-    case _: Source.Url if files.exists(_.src != os.sub) => Left(DecodeError(s"$name: a URL is one file, use 'target'"))
+  def verifyName(name: String): Either[DecodeError, Unit] =
+    Either.cond(name.matches("[A-Za-z0-9_-]+"), (), DecodeError(s"invalid name '$name': use letters, digits, - and _"))
+
+  def of(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Dependency] =
+    verifyName(name).flatMap(_ => verifyFiles(name, source, version, files)).map(_ => Dependency(name, source, version, files.sorted))
+
+  private def verifyFiles(name: String, source: Source, version: Version, files: List[Mapping]): Either[DecodeError, Unit] = source match {
+    case _ if files.isEmpty                                           => Left(DecodeError(s"$name: no files"))
+    case _: Source.Url if files.exists(_.src != os.sub)               => Left(DecodeError(s"$name: a URL is one file, use 'target'"))
     case _: (Source.Url | Source.Local) if version != Version.Default =>
       Left(DecodeError(s"$name: only repositories have branches, tags and refs"))
-    case _ => Right(Dependency(name, source, version, files.sorted))
+    case _ => Right(())
   }
 }
 
 object ProjectPath {
-  private val reserved = Set(".git", Project.CacheDir, Project.ManifestName, Project.LockfileName)
+  private val reserved = Set(Project.CacheDir, Project.ManifestName, Project.LockfileName)
+  // HFS+ ignores these characters in names, so git counts such names as .git too.
+  private val Ignored = "[\u200b-\u200f\u202a-\u202e\u206a-\u206f\ufeff]"
 
   def parse(v: String): Either[DecodeError, os.SubPath] =
     if (v.isEmpty || v.exists(_.isControl)) Left(DecodeError(s"invalid path '$v'"))
@@ -167,8 +174,15 @@ object ProjectPath {
         .filter(_.segments.nonEmpty)
         .toRight(DecodeError(s"invalid path '$v': must be relative and must not leave its root"))
 
+  /** Git runs programs named in any `.git` directory, so none may be written, however deep. Many disks ignore case. */
   def parseDestination(v: String): Either[DecodeError, os.SubPath] =
-    parse(v).filterOrElse(dest => !reserved(dest.segments.head), DecodeError(s"cannot install to '$v': reserved"))
+    parse(v).filterOrElse(
+      dest => {
+        val names = dest.segments.map(_.replaceAll(Ignored, "").toLowerCase)
+        !reserved(names.head) && !names.contains(".git")
+      },
+      DecodeError(s"cannot install to '$v': reserved")
+    )
 }
 
 /** Where a version came from. `resolved` is the commit. Sources without commits have none: the hash of each file is the version. */
